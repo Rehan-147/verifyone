@@ -179,6 +179,13 @@ export async function commitDncUpload(input: { ownerKey: string; listId: string 
   }
 
   const { activated, replacedIds } = await prisma.$transaction(async (tx) => {
+    // Serialize commits for the same owner + area code so two uploads finishing together
+    // can never leave two active lists.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`dnc:${input.ownerKey}:${list.areaCode}`}, 0))`;
+    const fresh = await tx.dncList.findUnique({ where: { id: list.id }, select: { status: true } });
+    if (fresh?.status !== 'loading') {
+      throw new DncError('list_not_loading', 409, { status: fresh?.status ?? null });
+    }
     const prev = await tx.dncList.findMany({
       where: {
         ownerKey: input.ownerKey,

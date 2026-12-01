@@ -197,6 +197,11 @@ export type GateInput = {
   live_hlr?: boolean;
   ownerKey?: string | null;
   /**
+   * Set only by the anonymous /scan aggregate report: DNC that cannot be checked is reported
+   * as its own category instead of blocking every row. Decision APIs never set it.
+   */
+  aggregateOnly?: boolean;
+  /**
    * When set by an authenticated approval path, the ladder treats ONLY this one
    * condition as already-passed and continues evaluating every other condition
    * in normal order. Ignored if reason is not in APPROVABLE_REVIEW_REASONS ∪
@@ -384,6 +389,11 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
   else if (litigator.hit && !isWaived('litigator_list')) { decision = 'block'; reason = 'litigator_list'; risk = 100; }
   else if (dncMissingAreaCode) { decision = 'block'; reason = 'dnc_area_code_not_loaded'; risk = 90; }
   else if (dncStale) { decision = 'block'; reason = 'dnc_data_stale'; risk = 85; }
+  // Production: a US/Canada number whose national DNC status could not be checked (no account,
+  // no database) is never allowed — only the anonymous aggregate scan reports it as a category.
+  else if (process.env.NODE_ENV === 'production' && !input.aggregateOnly && isNanp && validNumber && dnc.status === 'not_checked') {
+    decision = 'block'; reason = 'dnc_area_code_not_loaded'; risk = 90;
+  }
   else if (reassigned.reassigned && !checks.consent.declared) { decision = 'block'; reason = 'reassigned_number_consent_required'; risk = 80; }
   else if (dnc.listed && !checks.consent.declared) { decision = 'block'; reason = 'do_not_call_no_consent'; risk = 75; }
   else if (wantLiveHlr && !allowDevMocks() && lineType === 'unknown') { decision = 'block'; reason = 'gate_unavailable_fail_closed'; risk = 95; }

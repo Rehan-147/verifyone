@@ -158,6 +158,7 @@ export async function runPublicScan(csvText: string, ip: string, opts: { debugNo
         mode: 'fail_closed',
         profile: 'ai_outbound_shield',
         ownerKey: null,
+        aggregateOnly: true,
         debug_now: debugNow,
       });
       results.push({ decision: toPublicDecision(gate.decision), reason: gate.reason, publicReason: toPublicReason(gate.reason, gate.checks) });

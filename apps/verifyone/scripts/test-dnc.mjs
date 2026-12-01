@@ -238,6 +238,40 @@ check(
   `status=${delRes.status} remaining=${(listsAfterDel.lists ?? []).length}`,
 );
 
+// ── 12. Full-size chunk: 50,000 numbers in one request (Postgres bind-parameter limits) ──
+const authA = { Authorization: `Bearer ${keyA}`, 'Content-Type': 'application/json' };
+const bigStart = await readJson(await fetch(`${base}/api/v1/dnc/lists/start`, {
+  method: 'POST', headers: authA, body: JSON.stringify({ area_code: '628', expected_count: 50000 }),
+}));
+const bigNumbers = Array.from({ length: 50000 }, (_, i) => String(6282000000 + i));
+const t0 = Date.now();
+const bigChunk = await fetch(`${base}/api/v1/dnc/lists/${bigStart.list_id}/chunk`, {
+  method: 'POST', headers: authA, body: JSON.stringify({ numbers: bigNumbers }),
+});
+const bigChunkBody = await readJson(bigChunk);
+const bigMs = Date.now() - t0;
+check('50,000-number chunk → 200, all inserted', bigChunk.status === 200 && bigChunkBody.record_count === 50000, `status=${bigChunk.status} records=${bigChunkBody.record_count} ms=${bigMs}`);
+const bigCommit = await fetch(`${base}/api/v1/dnc/lists/${bigStart.list_id}/commit`, { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } });
+check('50,000-number list commits', bigCommit.status === 200, `status=${bigCommit.status}`);
+const gBig = await readJson(await fetch(`${base}/api/v1/gate/phone`, {
+  method: 'POST', headers: authA,
+  body: JSON.stringify({ phone: '+16282049999', debug_now: daytime }),
+}));
+check('number deep in the 50k list → DENY DNC_NATIONAL_VIOLATION', gBig.decision === 'DENY' && gBig.reason === 'DNC_NATIONAL_VIOLATION', `decision=${gBig.decision} reason=${gBig.reason}`);
+
+// ── 13. Two uploads of the same area code committed at the same moment → one active list ──
+async function stagedList(num) {
+  const s = await readJson(await fetch(`${base}/api/v1/dnc/lists/start`, { method: 'POST', headers: authA, body: JSON.stringify({ area_code: '510' }) }));
+  await fetch(`${base}/api/v1/dnc/lists/${s.list_id}/chunk`, { method: 'POST', headers: authA, body: JSON.stringify({ numbers: [num] }) });
+  return s.list_id;
+}
+const race1 = await stagedList('5102000001');
+const race2 = await stagedList('5102000002');
+const raceCommits = await Promise.all([race1, race2].map((id) => fetch(`${base}/api/v1/dnc/lists/${id}/commit`, { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } })));
+const listsAfterRace = await readJson(await fetch(`${base}/api/v1/dnc/lists`, { headers: { Authorization: `Bearer ${keyA}` } }));
+const active510 = (listsAfterRace.lists ?? []).filter((l) => l.area_code === '510');
+check('concurrent commits of 510 → exactly one active list', raceCommits.every((r) => r.status === 200) && active510.length === 1, `statuses=${raceCommits.map((r) => r.status)} active=${active510.length}`);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} DNC checks passed`);
 process.exitCode = failed.length ? 1 : 0;
