@@ -49,8 +49,10 @@ const DECISION_MAP = [
 const REASONS: [string, string][] = [
   ['PASS', 'All enabled checks cleared — decision is ALLOW.'],
   ['ACTIVE_HLR', 'Live HLR confirms the number is active (full_stack profile).'],
-  ['LITIGATOR_TRAP', 'Number matched the litigator list — do not dial.'],
+  ['LITIGATOR_TRAP', 'Number matched the litigator list (when enabled) — do not dial.'],
   ['DNC_NATIONAL_VIOLATION', 'On the federal DNC registry and no consent on file.'],
+  ['DNC_AREA_CODE_NOT_LOADED', 'Upload this area code from your FTC subscription (telemarketing.donotcall.gov) in /dashboard/dnc or via /api/v1/dnc/lists.'],
+  ['DNC_DATA_STALE', 'Your uploaded FTC DNC list for this area code is older than 31 days — upload a fresh FTC file.'],
   ['REASSIGNED_NUMBER', 'Number may have been reassigned — re-verify consent.'],
   ['TCPA_AI_VOICE_CONSENT', 'AI-voice call requires express written consent — not on file.'],
   ['QUIET_HOURS', 'Outside the 8:00–21:00 local calling window at the number.'],
@@ -211,8 +213,8 @@ x-api-key: vk_live_...`}</Code>
           <H2 id="checks-and-data-sources">5. Checks and data sources</H2>
           <ul className="text-sm text-ink-secondary space-y-2.5 list-disc pl-5 leading-relaxed">
             <li><strong className="text-ink">Number validity &amp; line type</strong> — E.164 validation, carrier, line type, disconnected status. Live carrier data via Telnyx when configured; otherwise cached/deterministic fallback.</li>
-            <li><strong className="text-ink">Federal DNC</strong> — FTC National Do Not Call registry file, cached locally (authorized access; you are responsible for subscription/exemption rules).</li>
-            <li><strong className="text-ink">Litigator screening</strong> — runs before DNC against your loaded litigator feed (vendor scrub file).</li>
+            <li><strong className="text-ink">Federal DNC</strong> — customer-uploaded FTC National Do Not Call area-code lists (downloaded under your own SAN at <code className="font-mono text-xs">telemarketing.donotcall.gov</code> and refreshed at least every 31 days).</li>
+            <li><strong className="text-ink">Litigator screening (when enabled)</strong> — runs before DNC when a vendor litigator feed is loaded on your account; otherwise reported as <code className="font-mono text-xs">not_checked</code> and does not block.</li>
             <li><strong className="text-ink">Reassigned numbers</strong> — FCC Reassigned Numbers Database pattern; requires the RNDB data file to be loaded, otherwise reported as unavailable (never silently skipped).</li>
             <li><strong className="text-ink">Calling hours</strong> — recipient-local 8:00–21:00 window via an area-code → IANA timezone map (US + Canada).</li>
             <li><strong className="text-ink">Consent recording</strong> — the gate records the consent you declare per request. It does not validate legal sufficiency.</li>
@@ -301,7 +303,7 @@ HTTP 401/403                 — missing or invalid API key
                 <tr>
                   <td className="p-3 font-mono text-xs">ai_outbound_shield</td>
                   <td className="p-3 font-mono text-xs">1 bundled credit / check</td>
-                  <td className="p-3 text-ink-secondary">Validity, litigator, DNC, consent, calling hours — local caches, sub-100ms target.</td>
+                  <td className="p-3 text-ink-secondary">Validity, your uploaded DNC lists, consent, calling hours (+ litigator when enabled) — sub-100ms target.</td>
                 </tr>
                 <tr>
                   <td className="p-3 font-mono text-xs">full_stack</td>

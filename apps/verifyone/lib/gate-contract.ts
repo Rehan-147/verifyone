@@ -10,6 +10,8 @@ export type PublicReason =
   | 'INTERNAL_DNC_UNAVAILABLE'
   | 'LITIGATOR_TRAP'
   | 'DNC_NATIONAL_VIOLATION'
+  | 'DNC_AREA_CODE_NOT_LOADED'
+  | 'DNC_DATA_STALE'
   | 'REASSIGNED_NUMBER'
   | 'TCPA_AI_VOICE_CONSENT'
   | 'CONSENT_CERT_INVALID'
@@ -65,6 +67,10 @@ export function toPublicReason(
       return 'LITIGATOR_TRAP';
     case 'do_not_call_no_consent':
       return 'DNC_NATIONAL_VIOLATION';
+    case 'dnc_area_code_not_loaded':
+      return 'DNC_AREA_CODE_NOT_LOADED';
+    case 'dnc_data_stale':
+      return 'DNC_DATA_STALE';
     case 'reassigned_number_consent_required':
       return 'REASSIGNED_NUMBER';
     case 'ai_voice_consent_required':

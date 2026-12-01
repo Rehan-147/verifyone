@@ -28,6 +28,8 @@ import { isSuppressed } from './suppression';
 import { ownerKeyFor } from './platform-credentials';
 import { APPROVABLE_REVIEW_REASONS, DISPUTEABLE_DENY_REASONS } from './reviews';
 import { evaluateFrequency, type FrequencyCheck } from './frequency';
+import { dbEnabled } from './db';
+import { checkOwnerDnc, ownerHasAnyDncList } from './dnc';
 
 // The set of reasons that a waiver may legitimately skip (defence in depth).
 // If a waive.reason is not in this set it is silently ignored.
@@ -38,8 +40,8 @@ export type GateChecks = {
   internal_dnc?: { evaluated: boolean; listed: boolean; entry_requested_at?: string };
   line_type: 'mobile' | 'landline' | 'voip' | 'unknown';
   disconnected: boolean;
-  litigator: { hit: boolean; list?: string };
-  dnc: { listed: boolean; source: string };
+  litigator: { status: 'checked' | 'not_checked'; hit: boolean; list?: string };
+  dnc: { status?: 'checked' | 'not_checked'; listed: boolean; source: string; area_code?: string };
   reassigned: { reassigned: boolean; date?: string; status: 'unavailable' | 'simulated' | 'live' };
   consent: {
     declared: boolean;
@@ -79,29 +81,29 @@ export type GateResult = {
   risk_score: number;
 };
 
-function mockLitigator(phone: string) {
+function mockLitigator(phone: string, allowMockFallback = allowDevMocks()): { status: 'checked' | 'not_checked'; hit: boolean; list?: string } {
   const local = litigatorCheck(phone);
   if (local.source === 'litigator_file') {
-    return { hit: local.hit, list: local.hit ? local.list : undefined };
+    return { status: 'checked', hit: local.hit, list: local.hit ? local.list : undefined };
   }
-  if (!allowDevMocks()) {
-    return { hit: false, list: undefined };
+  if (!allowMockFallback) {
+    return { status: 'not_checked', hit: false };
   }
   const lists = ['TCPA Class: Miller v. VoiceNet', 'Litigator: Kessler Topaz scrub list'];
   const h = hash(phone + '|litigator');
-  return { hit: h % 17 === 0, list: h % 17 === 0 ? lists[h % 2] : undefined };
+  return { status: 'checked', hit: h % 17 === 0, list: h % 17 === 0 ? lists[h % 2] : undefined };
 }
-function mockDNC(phone: string) {
+function mockDNC(phone: string): { status: 'checked' | 'not_checked'; listed: boolean; source: string } {
   const local = dncLocalCheck(phone);
   // Real verdicts from either NANP registry (FTC US / CRTC Canada) pass through;
   // everything else falls to dev mocks or the fail-closed path.
   if (local.source.startsWith('ftc') || local.source.startsWith('crtc')) {
-    return { listed: local.listed, source: local.source };
+    return { status: 'checked', listed: local.listed, source: local.source };
   }
   if (!allowDevMocks()) {
-    return { listed: false, source: 'dnc_cache_miss' };
+    return { status: 'not_checked', listed: false, source: 'dnc_cache_miss' };
   }
-  return { listed: hash(phone + '|dnc') % 5 === 0, source: 'federal_mock' as string };
+  return { status: 'checked', listed: hash(phone + '|dnc') % 5 === 0, source: 'federal_mock' as string };
 }
 function mockReassigned(phone: string) {
   if (!allowDevMocks()) {
@@ -244,8 +246,8 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
         internal_dnc: internalDnc,
         line_type: 'unknown' as const,
         disconnected: false,
-        litigator: { hit: false },
-        dnc: { listed: false, source: 'registry_not_loaded' },
+        litigator: { status: 'not_checked', hit: false },
+        dnc: { status: 'not_checked', listed: false, source: 'registry_not_loaded' },
         reassigned: { reassigned: false, status: 'unavailable' },
         consent: {
           declared: !!input.consent?.declared,
@@ -272,8 +274,41 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
   const upstream_live = up.source === 'telnyx' || up.source === 'telnyx_cache';
   const lineType: GateChecks['line_type'] = ((upstream_live || allowDevMocks()) && ['mobile', 'landline', 'voip'].includes(String(up.lineType)) ? up.lineType : allowDevMocks() ? lineTypeFor(n) : 'unknown') as GateChecks['line_type'];
   const disconnected = ((upstream_live || allowDevMocks()) && (up as any).disconnected === true) || (allowDevMocks() && !wantLiveHlr && disconnectedFor(n));
-  const litigator = mockLitigator(n);
-  const dnc = mockDNC(n);
+  const validNumber = /^\+\d{7,15}$/.test(n);
+  const isNanp = n.startsWith('+1') && n.length === 12;
+  const perOwnerDncActive = !!(
+    input.ownerKey &&
+    dbEnabled() &&
+    (process.env.NODE_ENV === 'production' || (await ownerHasAnyDncList(input.ownerKey)))
+  );
+
+  // Litigator check: optional; if no feed is loaded, report not_checked (never silently clear).
+  // In dev, keep mock fallback for owners without per-owner DNC so existing unit tests still run.
+  const litigator = mockLitigator(n, allowDevMocks() && !perOwnerDncActive);
+
+  // DNC check:
+  // - Authenticated owner in prod (or any owner in dev with >=1 uploaded DncList): Postgres per-owner lookup.
+  // - Keyless / free-tier / /scan (no ownerKey): reported as not_checked (never reported as clear).
+  // - Authenticated owner in dev with 0 DncLists: legacy file/mock behavior so existing tests pass.
+  let dnc: GateChecks['dnc'];
+  let dncMissingAreaCode = false;
+  let dncStale = false;
+  if (perOwnerDncActive && validNumber && isNanp) {
+    const ownerDnc = await checkOwnerDnc(input.ownerKey!, n.slice(2));
+    if (ownerDnc.status === 'area_code_not_loaded') {
+      dncMissingAreaCode = true;
+      dnc = { status: 'not_checked', listed: false, source: 'dnc_area_code_not_loaded', area_code: ownerDnc.areaCode };
+    } else if (ownerDnc.status === 'stale') {
+      dncStale = true;
+      dnc = { status: 'not_checked', listed: false, source: 'dnc_data_stale', area_code: ownerDnc.areaCode };
+    } else {
+      dnc = { status: 'checked', listed: ownerDnc.listed, source: 'owner_ftc_dnc', area_code: ownerDnc.areaCode };
+    }
+  } else if (!input.ownerKey) {
+    dnc = { status: 'not_checked', listed: false, source: 'not_checked_no_owner' };
+  } else {
+    dnc = mockDNC(n);
+  }
   const reassigned = await reassignedFor(n, wantLiveHlr);
   const hours = callingHoursFor(n, now);
 
@@ -347,6 +382,8 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
   else if (disconnected && !isWaived('disconnected')) { decision = 'block'; reason = 'disconnected'; risk = 85; }
   // Litigator trap before DNC — professional TCPA plaintiffs are the highest agency risk.
   else if (litigator.hit && !isWaived('litigator_list')) { decision = 'block'; reason = 'litigator_list'; risk = 100; }
+  else if (dncMissingAreaCode) { decision = 'block'; reason = 'dnc_area_code_not_loaded'; risk = 90; }
+  else if (dncStale) { decision = 'block'; reason = 'dnc_data_stale'; risk = 85; }
   else if (reassigned.reassigned && !checks.consent.declared) { decision = 'block'; reason = 'reassigned_number_consent_required'; risk = 80; }
   else if (dnc.listed && !checks.consent.declared) { decision = 'block'; reason = 'do_not_call_no_consent'; risk = 75; }
   else if (wantLiveHlr && !allowDevMocks() && lineType === 'unknown') { decision = 'block'; reason = 'gate_unavailable_fail_closed'; risk = 95; }
@@ -413,7 +450,7 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
 export type InboundGateChecks = {
   valid_number: boolean;
   customer_block_list: { evaluated: boolean; blocked: boolean };
-  litigator: { hit: boolean; list: string | null };
+  litigator: { status: 'checked' | 'not_checked'; hit: boolean; list: string | null };
   outbound_rules: {
     dnc: 'not_evaluated';
     consent: 'not_evaluated';
@@ -451,11 +488,11 @@ export async function runInboundScreen(phone: string, account: Account | null): 
       customerBlock = { evaluated: false, blocked: true };
     }
   }
-  const litigator = valid ? mockLitigator(normalized) : { hit: false, list: undefined };
+  const litigator = valid ? mockLitigator(normalized, allowDevMocks() && process.env.NODE_ENV !== 'production') : { status: 'not_checked' as const, hit: false, list: undefined };
   const checks: InboundGateChecks = {
     valid_number: valid,
     customer_block_list: customerBlock,
-    litigator: { hit: litigator.hit, list: litigator.list ?? null },
+    litigator: { status: litigator.status, hit: litigator.hit, list: litigator.list ?? null },
     outbound_rules: {
       dnc: 'not_evaluated',
       consent: 'not_evaluated',

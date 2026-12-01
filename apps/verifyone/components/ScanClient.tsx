@@ -23,6 +23,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   disconnected: 'Disconnected',
   quiet_hours_now: 'Outside calling hours right now',
   frequency_capped: 'Call-frequency limit reached',
+  dnc_not_checked: 'Federal DNC (not checked — upload your FTC list in an account)',
 };
 
 const ERROR_TEXT: Record<string, string> = {

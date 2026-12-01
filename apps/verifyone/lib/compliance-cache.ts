@@ -14,7 +14,7 @@ const META_FILE = path.join(DATA, 'registry-meta.json');
 export type RegistryHealth = {
   dnc: { ready: boolean; records: number; refreshed_at: string | null; file: string };
   dnc_ca: { ready: boolean; records: number; refreshed_at: string | null; file: string };
-  litigator: { ready: boolean; records: number; refreshed_at: string | null; file: string };
+  litigator: { ready: boolean; status: 'checked' | 'not_checked'; records: number; refreshed_at: string | null; file: string };
 };
 
 type RegistryState = {
@@ -107,16 +107,16 @@ export function maybeReload() {
   }
 }
 
-export function litigatorCheck(phone: string): { hit: boolean; list?: string; source: string } {
+export function litigatorCheck(phone: string): { status: 'checked' | 'not_checked'; hit: boolean; list?: string; source: string } {
   maybeReload();
   const n = normalize10(phone);
   if (state.litigators && state.litigators.size > 0 && n.length === 10) {
     if (state.litigators.has(n)) {
-      return { hit: true, list: 'local_litigator_registry', source: 'litigator_file' };
+      return { status: 'checked', hit: true, list: 'local_litigator_registry', source: 'litigator_file' };
     }
-    return { hit: false, source: 'litigator_file' };
+    return { status: 'checked', hit: false, source: 'litigator_file' };
   }
-  return { hit: false, source: 'litigator_file_not_loaded' };
+  return { status: 'not_checked', hit: false, source: 'litigator_file_not_loaded' };
 }
 
 export function dncLocalCheck(phone: string): { listed: boolean; source: string } {
@@ -157,6 +157,7 @@ export function complianceCacheStats(): RegistryHealth {
     },
     litigator: {
       ready: litRecords > 0,
+      status: litRecords > 0 ? 'checked' : 'not_checked',
       records: litRecords,
       refreshed_at: isoMtime(LITIGATOR_FILE),
       file: LITIGATOR_FILE,
@@ -184,10 +185,10 @@ export function buildDataSourceReceipts(opts?: { upstream_live?: boolean; telnyx
     {
       id: 'ftc_dnc',
       vendor: 'FTC National Do Not Call Registry',
-      status: h.dnc.ready ? 'loaded' : 'missing',
+      status: h.dnc.ready ? 'loaded' : 'customer',
       refreshed_at: h.dnc.refreshed_at ?? undefined,
       records: h.dnc.records,
-      fix_hint: h.dnc.ready ? undefined : 'Create a free SAN account at telemarketing.donotcall.gov, download the file into .data/dnc-us.txt, or set DNC_REGISTRY_URL and run the sync cron.',
+      fix_hint: h.dnc.ready ? undefined : 'Download your area codes from telemarketing.donotcall.gov with your own SAN and upload them in /dashboard/dnc (or POST /api/v1/dnc/lists/start).',
     },
     {
       id: 'crtc_dncl',
@@ -200,10 +201,10 @@ export function buildDataSourceReceipts(opts?: { upstream_live?: boolean; telnyx
     {
       id: 'litigator_trap',
       vendor: 'TCPA litigator list',
-      status: h.litigator.ready ? 'loaded' : 'missing',
+      status: h.litigator.ready ? 'loaded' : 'not_checked',
       refreshed_at: h.litigator.refreshed_at ?? undefined,
       records: h.litigator.records,
-      fix_hint: h.litigator.ready ? undefined : 'Vendor export (Blacklist Alliance / DNC.com / RealValidation) → .data/litigators.txt, or set LITIGATOR_REGISTRY_URL.',
+      fix_hint: h.litigator.ready ? undefined : 'Optional: load a vendor export (Blacklist Alliance / DNC.com / RealValidation) into .data/litigators.txt or set LITIGATOR_REGISTRY_URL. Reported as not checked until enabled.',
     },
     { id: 'quiet_hours', vendor: 'NPA timezone map', status: 'derived' },
     { id: 'frequency_caps', vendor: 'VerifyOne call-attempt ledger', status: 'derived' },
