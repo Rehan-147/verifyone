@@ -9,8 +9,10 @@ export function allowDevMocks(): boolean {
   return process.env.NODE_ENV !== 'production' || process.env.COMPLIANCE_ALLOW_DEV_MOCKS === 'true';
 }
 
-export function shieldRegistriesReady(health: RegistryHealth): boolean {
-  return health.dnc.ready && health.litigator.ready;
+export function shieldRegistriesReady(_health: RegistryHealth): boolean {
+  // DNC is now per-owner in Postgres (missing area code / stale data fail closed per-call),
+  // and litigator screening is optional (reported as not_checked when no feed is loaded).
+  return true;
 }
 
 export function evaluateShieldReadiness() {

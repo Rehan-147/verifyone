@@ -15,7 +15,7 @@ import FinalCTA from '../components/home/FinalCTA';
 
 export const metadata: Metadata = {
   description:
-    'VerifyOne checks DNC, reassigned-number risk, consent, calling hours, and litigator risk before AI agents dial or send. Returns allow, review, or block with a tamper-evident audit record.',
+    'VerifyOne checks your uploaded DNC lists, reassigned-number risk, consent, calling hours, and optional litigator screening (when enabled on your account) before AI agents dial or send. Returns allow, review, or block with a tamper-evident audit record.',
   keywords: [
     'pre-dial compliance',
     'pre-action compliance gate',

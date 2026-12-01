@@ -129,6 +129,12 @@ export default async function DashboardPage() {
               Create, view, and revoke organization API keys. Plaintext keys are shown once at creation.
             </p>
           </Link>
+          <Link href="/dashboard/dnc" className="dp-card p-6 hover:border-accent/40 transition-colors">
+            <h2 className="font-bold text-base text-ink font-display mb-1">FTC DNC lists →</h2>
+            <p className="text-xs text-ink-secondary leading-relaxed">
+              Upload your organization&apos;s FTC area-code DNC files (SAN) and track 31-day freshness.
+            </p>
+          </Link>
           <Link href="/dashboard/suppression" className="dp-card p-6 hover:border-accent/40 transition-colors">
             <h2 className="font-bold text-base text-ink font-display mb-1">Internal DNC →</h2>
             <p className="text-xs text-ink-secondary leading-relaxed">

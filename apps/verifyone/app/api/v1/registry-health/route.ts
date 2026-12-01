@@ -10,6 +10,7 @@ export async function GET() {
   return NextResponse.json({
     shield_ready: readiness.shield_ready,
     require_registries_in_production: readiness.require_registries,
+    litigator: readiness.health.litigator.ready ? 'checked' : 'not checked',
     health: readiness.health,
     data_sources: buildDataSourceReceipts(),
     catalog: DATA_SOURCE_CATALOG,

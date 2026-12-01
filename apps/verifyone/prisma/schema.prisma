@@ -290,3 +290,30 @@ model PaymentEvent {
   @@index([subscriptionId, status])
   @@index([orgId, createdAt])
 }
+
+/// Per-owner FTC DNC area-code list uploaded under the customer's own SAN.
+model DncList {
+  id            String      @id @default(cuid())
+  ownerKey      String
+  areaCode      String
+  /// loading | active | replaced | failed
+  status        String
+  fileDate      DateTime
+  expectedCount Int?
+  recordCount   Int         @default(0)
+  createdAt     DateTime    @default(now())
+  activatedAt   DateTime?
+  createdBy     String?
+  numbers       DncNumber[]
+
+  @@index([ownerKey, areaCode, status])
+}
+
+/// 10-digit NANP numbers belonging to a DncList. Kept minimal (no ownerKey per row).
+model DncNumber {
+  listId String
+  number BigInt
+  list   DncList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@id([listId, number])
+}

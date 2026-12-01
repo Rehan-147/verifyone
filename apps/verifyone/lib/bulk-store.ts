@@ -251,6 +251,7 @@ export async function releaseBulkJobLease(id: string, token: string): Promise<bo
 const SOURCE_STATUS_RANK: Record<BulkDataSourceReceipt['status'], number> = {
   failed: 6,
   missing: 5,
+  not_checked: 5,
   mock: 4,
   simulated: 4,
   derived: 3,

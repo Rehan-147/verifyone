@@ -34,8 +34,8 @@ export default function ScanPage() {
           <div className="dp-card p-5">
             <h2 className="font-bold text-ink font-display mb-1">What it checks</h2>
             <p className="text-ink-secondary text-xs leading-relaxed">
-              Number validity, disconnected lines, known TCPA litigators, federal DNC (without consent), AI-voice
-              written consent (add a <code className="font-mono">consent_type</code> column) and calling hours right now.
+              Number validity, disconnected lines, AI-voice written consent (add a <code className="font-mono">consent_type</code> column),
+              calling hours right now, and litigator screening when enabled. Federal DNC is not checked on anonymous scans (requires your own FTC area-code upload).
             </p>
           </div>
           <div className="dp-card p-5">

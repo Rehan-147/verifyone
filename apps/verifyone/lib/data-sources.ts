@@ -28,14 +28,13 @@ export const DATA_SOURCE_CATALOG: DataSourceDef[] = [
   {
     id: 'ftc_dnc',
     check: 'federal_dnc',
-    vendor: 'FTC National Do Not Call Registry',
-    ingest: 'local_file',
+    vendor: 'FTC National Do Not Call Registry (per-owner upload)',
+    ingest: 'customer',
     refresh_sla: '31 days (64.1200(c)(2))',
-    what_it_does: 'Screens US +1 numbers against the loaded Federal Do Not Call registry before dialing when no consent is declared.',
-    coverage: 'US NANP (+1) numbers for area codes downloaded under your FTC Subscription Account Number (SAN).',
-    failure_behavior: 'Unavailable in production under default fail_closed mode → DENY (REGISTRY_UNAVAILABLE), never a silent ALLOW.',
-    limitation: 'Official FTC access is area-code downloads under the customer\'s own SAN; there is no real-time FTC API.',
-    file: '.data/dnc-us.txt',
+    what_it_does: 'Screens US +1 numbers against the caller\'s own uploaded FTC Do Not Call area-code lists before dialing.',
+    coverage: 'US NANP (+1) numbers for area codes uploaded by your organization under your own FTC Subscription Account Number (SAN).',
+    failure_behavior: 'No active list for the number\'s area code → DENY (dnc_area_code_not_loaded); list older than 31 days → DENY (dnc_data_stale); keyless/anonymous calls → not_checked (never reported as clear).',
+    limitation: 'Official FTC access is area-code downloads under the customer\'s own SAN at telemarketing.donotcall.gov; VerifyOne does not redistribute FTC registry data.',
   },
   {
     id: 'crtc_dncl',
@@ -43,21 +42,21 @@ export const DATA_SOURCE_CATALOG: DataSourceDef[] = [
     vendor: 'CRTC Canada National Do Not Call List',
     ingest: 'local_file',
     refresh_sla: 'monthly download',
-    what_it_does: 'Screens Canadian +1 numbers against the loaded CRTC National Do Not Call List.',
+    what_it_does: 'Screens Canadian +1 numbers against the loaded CRTC National Do Not Call List when configured.',
     coverage: 'Canadian NANP (+1) area codes downloaded via CRTC DNCL registrant access.',
-    failure_behavior: 'Checked alongside FTC DNC when loaded; if FTC DNC is also missing in production under fail_closed → DENY (REGISTRY_UNAVAILABLE).',
+    failure_behavior: 'Checked alongside FTC DNC when loaded.',
     limitation: 'Requires CRTC DNCL registrant access and periodic file refresh.',
     file: '.data/dnc-ca.txt',
   },
   {
     id: 'litigator_trap',
     check: 'litigator_scrub',
-    vendor: 'TCPA litigator list (vendor export)',
+    vendor: 'TCPA litigator list (optional vendor export)',
     ingest: 'local_file',
-    refresh_sla: '7 days recommended',
-    what_it_does: 'Screens destination numbers against known TCPA serial litigator and plaintiff attorney lists before DNC checks.',
-    coverage: 'Depends on the licensed feed in use; coverage and refresh per contract.',
-    failure_behavior: 'Unavailable in production under default fail_closed mode → DENY (REGISTRY_UNAVAILABLE), never a silent ALLOW.',
+    refresh_sla: '7 days recommended (when enabled)',
+    what_it_does: 'Screens destination numbers against known TCPA serial litigator and plaintiff attorney lists before DNC checks, when a feed is loaded.',
+    coverage: 'Depends on the licensed feed in use; optional and off unless a feed is loaded.',
+    failure_behavior: 'When no feed is loaded, reports status "not_checked" and does not block the call. When loaded, hit → DENY (LITIGATOR_TRAP, waivable via review queue).',
     limitation: 'Depends on the licensed feed in use; coverage and refresh per contract.',
     file: '.data/litigators.txt',
   },
@@ -145,7 +144,7 @@ export const DATA_SOURCE_CATALOG: DataSourceDef[] = [
 export type DataSourceReceipt = {
   id: string;
   vendor: string;
-  status: 'loaded' | 'missing' | 'live' | 'derived' | 'customer' | 'failed';
+  status: 'loaded' | 'missing' | 'live' | 'derived' | 'customer' | 'failed' | 'not_checked';
   refreshed_at?: string;
   records?: number;
   /** Self-serve launch hint shown when a checkable source is not contributing. */

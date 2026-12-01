@@ -6,9 +6,9 @@ export async function GET() {
 
 > Pre-action compliance gate for AI calling and messaging agents.
 > Before an agent dials or sends, it calls VerifyOne. One POST runs the enabled
-> checks — litigator scrub (first), federal DNC, reassigned-number risk, consent,
-> calling hours — and returns an auditable decision plus a tamper-evident
-> evidence_id. The agent must respect the decision.
+> checks — optional litigator scrub (when enabled on your account), per-owner FTC DNC,
+> reassigned-number risk, consent, calling hours — and returns an auditable decision
+> plus a tamper-evident evidence_id. The agent must respect the decision.
 
 ## Product contract
 ALLOW | DENY, with a machine-readable reason code and an evidence_id.
@@ -24,7 +24,7 @@ Dial ONLY on decision:"ALLOW". Timeout = DENY (fail closed).
 Decision mapping and full reference: /docs#decision-values
 
 ## Bundled metering (launch)
-profile ai_outbound_shield (default): 1 bundled credit = validity + litigator + DNC + consent + calling hours (local cache, sub-100ms target).
+profile ai_outbound_shield (default): 1 bundled credit = validity + your uploaded FTC DNC + consent + calling hours (+ litigator scrub when enabled on your account; sub-100ms target).
 profile full_stack: 5 credits, adds live carrier/line-type status (Telnyx) and the reassigned-number check.
 
 ## Voice platform workflows
@@ -44,8 +44,8 @@ block → do not proceed. review → pause or transfer to a human. allow → pro
 store the evidence_id. (Live responses use ALLOW | DENY today.)
 
 ## Data sources (credibility)
-- FTC National DNC: free registry file -> .data/dnc-us.txt (local cache, zero per-lookup cost)
-- Litigator list: .data/litigators.txt (export from DNC.com or your scrub vendor)
+- FTC National DNC: customer-uploaded area-code lists in Postgres (downloaded under your own FTC SAN, refreshed at least every 31 days)
+- Litigator list: optional (.data/litigators.txt vendor export when enabled; otherwise reported as not_checked)
 - Reassigned numbers: FCC RNDB pattern (requires loaded data file; otherwise reported unavailable)
 - Live carrier/HLR: Telnyx Number Lookup (optional, full_stack profile only)
 - Live receipts: GET /api/v1/registry-health or /status

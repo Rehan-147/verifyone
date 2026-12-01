@@ -32,6 +32,8 @@ function statusBadge(status: string | undefined) {
       return { label: 'Per-call input', cls: 'bg-accent/10 text-accent border-accent/30' };
     case 'failed':
       return { label: 'Failed', cls: 'bg-red-500/10 text-red-700 border-red-500/30' };
+    case 'not_checked':
+      return { label: 'litigator: not checked', cls: 'bg-ground-muted text-ink-secondary border-rule' };
     case 'missing':
     default:
       return { label: 'Not connected yet', cls: 'bg-amber-500/10 text-amber-800 border-amber-500/30' };
@@ -131,7 +133,10 @@ export default function DataSourcesPage() {
           <ul className="space-y-3 text-sm text-ink-secondary leading-relaxed list-disc pl-5">
             <li>
               <strong className="text-ink">FTC National DNC:</strong> Official access is area-code downloads under
-              the customer&apos;s own Subscription Account Number (SAN); there is no real-time FTC API.
+              the customer&apos;s own Subscription Account Number (SAN) at{' '}
+              <code className="font-mono text-xs">telemarketing.donotcall.gov</code>; there is no real-time FTC API.
+              VerifyOne does not provide DNC data — upload your own area-code lists in{' '}
+              <Link href="/dashboard/dnc" className="text-accent hover:underline">/dashboard/dnc</Link> (refreshed at least every 31 days).
             </li>
             <li>
               <strong className="text-ink">Consent:</strong> VerifyOne verifies and records consent claims
@@ -150,8 +155,9 @@ export default function DataSourcesPage() {
               . Other states and Sunday/holiday restrictions are <strong className="text-ink">state rules pending counsel review</strong>.
             </li>
             <li>
-              <strong className="text-ink">Litigator list:</strong> Depends on the licensed feed in use; coverage
-              and refresh cadence follow your vendor contract.
+              <strong className="text-ink">Litigator list:</strong> Optional; depends on the licensed feed in use.
+              When no feed is loaded, litigator screening is reported as{' '}
+              <code className="font-mono text-xs">not_checked</code> and does not block calls.
             </li>
           </ul>
         </section>

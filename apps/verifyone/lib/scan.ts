@@ -158,6 +158,7 @@ export async function runPublicScan(csvText: string, ip: string, opts: { debugNo
         mode: 'fail_closed',
         profile: 'ai_outbound_shield',
         ownerKey: null,
+        aggregateOnly: true,
         debug_now: debugNow,
       });
       results.push({ decision: toPublicDecision(gate.decision), reason: gate.reason, publicReason: toPublicReason(gate.reason, gate.checks) });
@@ -171,10 +172,17 @@ export async function runPublicScan(csvText: string, ip: string, opts: { debugNo
     byDecision[r.decision] = (byDecision[r.decision] || 0) + 1;
     if (r.decision !== 'ALLOW') byReason[r.publicReason] = (byReason[r.publicReason] || 0) + 1;
   }
-  const riskBreakdown = Object.fromEntries(RISK_CATEGORIES.map(([name, reasons]) => {
-    const count = results.filter((r) => (reasons as ReadonlySet<string>).has(r.reason)).length;
-    return [name, { count, percent: percent(count, screened) }];
-  }));
+  const riskBreakdown = {
+    ...Object.fromEntries(RISK_CATEGORIES.map(([name, reasons]) => {
+      const count = results.filter((r) => (reasons as ReadonlySet<string>).has(r.reason)).length;
+      return [name, { count, percent: percent(count, screened) }];
+    })),
+    dnc_not_checked: {
+      count: screened,
+      percent: percent(screened, screened),
+      note: 'Federal DNC is not checked on anonymous scans — upload your own FTC area-code lists in an account.',
+    },
+  };
 
   const dataSources = buildDataSourceReceipts();
   const simulated = process.env.NODE_ENV !== 'production' && allowDevMocks();

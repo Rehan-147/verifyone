@@ -64,7 +64,7 @@ export default function PricingPage() {
           <p className="text-sm text-ink-secondary leading-relaxed mb-4">
             A credit is VerifyOne&apos;s unit of metering. At launch, the full pre-dial gate is bundled:
             <strong className="text-ink"> one bundled credit covers one complete pre-dial gate check</strong>{' '}
-            (validity, litigator screening, federal DNC, consent recording, and calling hours). Credits vary
+            (validity, your uploaded FTC DNC lists, consent recording, calling hours, and litigator screening when enabled on your account). Credits vary
             by enabled checks — heavier profiles cost more:
           </p>
           <div className="overflow-x-auto rounded-xl border border-rule">
