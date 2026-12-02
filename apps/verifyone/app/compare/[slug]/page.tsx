@@ -115,6 +115,12 @@ export default function ComparePage({ params }: { params: { slug: string } }) {
                 vs {c.competitor}
               </Link>
             ))}
+            <Link
+              href="/compare/retell-dialer"
+              className="text-xs px-3.5 py-2 rounded-lg border border-rule bg-panel text-ink-secondary hover:text-ink transition-all duration-160"
+            >
+              vs Retell Dialer
+            </Link>
           </div>
         </section>
       </main>

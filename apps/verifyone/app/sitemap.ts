@@ -41,5 +41,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: 0.6,
   }));
 
+  comparePages.push({ url: `${BASE}/compare/retell-dialer`, lastModified: new Date(), changeFrequency: 'monthly' as const, priority: 0.7 });
+
   return [...staticPages, ...toolPages, ...comparePages];
 }
