@@ -80,7 +80,10 @@ export async function POST(req: NextRequest) {
         consent,
         decision: gate.decision, reason: gate.reason, checks: gate.checks, callerKey: acc?.email || 'ip:' + ip,
       });
-      chargedCredits += gateChargeCredits(profile, gate.checks);
+      // Fail-closed gate decisions are never charged (same rule as billableCount below).
+      if (gate.reason !== 'gate_unavailable_fail_closed' && gate.reason !== 'fail_open_gate_unavailable') {
+        chargedCredits += gateChargeCredits(profile, gate.checks);
+      }
       return {
         id: item.id ?? null,
         decision: gate.decision, reason: gate.reason,

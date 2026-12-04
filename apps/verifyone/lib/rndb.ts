@@ -39,19 +39,25 @@ type ReassignedResult = {
 const TWILIO_LOOKUP_BASE = 'https://lookups.twilio.com/v2/PhoneNumbers';
 
 // ── Result cache (Postgres mode only) ───────────────────────────────────────
-// A vendor answer that cost money should answer the same question again for free.
+// A vendor answer that cost money should answer the same question again for free,
+// e.g. a retry or second attempt to the same number on the same day.
+// - Scoped per owner: one customer's paid answer is never served to another customer
+//   (vendor terms generally license results to the querying caller only).
+// - 24 hours max: the FCC safe harbor (47 CFR 64.1200(m)) protects a caller who checked
+//   the most recent RND data, so answers are not reused across days.
 // Only SUCCESSFUL live answers are cached — never errors or 'unavailable' — so a
 // cache hit is always a real vendor answer, at most CACHE_MAX_AGE_MS old.
-// File mode (no DATABASE_URL) keeps the old behavior: no cache.
+// File mode (no DATABASE_URL) or no owner: no cache.
 
 const CACHE_KIND = 'rnd';
-const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const RND_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const CACHE_MAX_AGE_MS = RND_CACHE_MAX_AGE_MS;
 
-export async function readCachedReassigned(phoneE164: string): Promise<ReassignedResult | null> {
-  if (!dbEnabled()) return null;
+export async function readCachedReassigned(phoneE164: string, ownerKey?: string | null): Promise<ReassignedResult | null> {
+  if (!dbEnabled() || !ownerKey) return null;
   try {
     const row = await prisma.lookupCache.findUnique({
-      where: { kind_phone: { kind: CACHE_KIND, phone: phoneE164 } },
+      where: { kind_ownerKey_phone: { kind: CACHE_KIND, ownerKey, phone: phoneE164 } },
     });
     if (!row) return null;
     const ageMs = Date.now() - row.fetchedAt.getTime();
@@ -71,12 +77,12 @@ export async function readCachedReassigned(phoneE164: string): Promise<Reassigne
   }
 }
 
-async function cacheReassigned(phoneE164: string, live: { reassigned: boolean; date?: string }): Promise<void> {
-  if (!dbEnabled()) return;
+async function cacheReassigned(phoneE164: string, ownerKey: string | null | undefined, live: { reassigned: boolean; date?: string }): Promise<void> {
+  if (!dbEnabled() || !ownerKey) return;
   try {
     await prisma.lookupCache.upsert({
-      where: { kind_phone: { kind: CACHE_KIND, phone: phoneE164 } },
-      create: { kind: CACHE_KIND, phone: phoneE164, result: { reassigned: live.reassigned, ...(live.date ? { date: live.date } : {}) } },
+      where: { kind_ownerKey_phone: { kind: CACHE_KIND, ownerKey, phone: phoneE164 } },
+      create: { kind: CACHE_KIND, ownerKey, phone: phoneE164, result: { reassigned: live.reassigned, ...(live.date ? { date: live.date } : {}) } },
       update: { result: { reassigned: live.reassigned, ...(live.date ? { date: live.date } : {}) }, fetchedAt: new Date() },
     });
   } catch {
@@ -136,26 +142,26 @@ async function viaTwilio(phoneE164: string): Promise<ReassignedResult | null> {
 }
 
 /** The actual paid vendor call (generic provider, else Twilio). Caches successful answers. */
-export async function fetchReassignedLive(phoneE164: string): Promise<ReassignedResult> {
+export async function fetchReassignedLive(phoneE164: string, ownerKey?: string | null): Promise<ReassignedResult> {
   const generic = await viaGenericProvider(phoneE164);
   const live = generic ?? (await viaTwilio(phoneE164));
   if (live) {
     // Only a successful live answer (reassigned is a boolean) is cached.
-    await cacheReassigned(phoneE164, { reassigned: live.reassigned === true, date: live.date });
+    await cacheReassigned(phoneE164, ownerKey, { reassigned: live.reassigned === true, date: live.date });
     return live;
   }
   return { reassigned: null, status: 'unavailable' };
 }
 
 /**
- * Cache-first reassigned-number check. Postgres mode: a successful live answer
- * younger than 7 days is served from the cache (marked from_cache) and no vendor
- * call is made. File mode: straight to the vendor, no cache.
+ * Cache-first reassigned-number check. Postgres mode with an owner: that owner's
+ * successful live answer younger than 24 hours is served from the cache (marked
+ * from_cache) and no vendor call is made. Otherwise straight to the vendor.
  */
-export async function checkReassigned(phoneE164: string): Promise<ReassignedResult> {
-  const cached = await readCachedReassigned(phoneE164);
+export async function checkReassigned(phoneE164: string, ownerKey?: string | null): Promise<ReassignedResult> {
+  const cached = await readCachedReassigned(phoneE164, ownerKey);
   if (cached) return cached;
-  return fetchReassignedLive(phoneE164);
+  return fetchReassignedLive(phoneE164, ownerKey);
 }
 
 /** True when at least one reassigned-number source is configured for production use. */

@@ -8,6 +8,7 @@ ALTER TABLE "Organization" ADD COLUMN "paidLookupCap" INTEGER;
 CREATE TABLE "LookupCache" (
     "id" TEXT NOT NULL,
     "kind" TEXT NOT NULL,
+    "ownerKey" TEXT NOT NULL,
     "phone" TEXT NOT NULL,
     "result" JSONB NOT NULL,
     "fetchedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -16,7 +17,7 @@ CREATE TABLE "LookupCache" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "LookupCache_kind_phone_key" ON "LookupCache"("kind", "phone");
+CREATE UNIQUE INDEX "LookupCache_kind_ownerKey_phone_key" ON "LookupCache"("kind", "ownerKey", "phone");
 
 -- CreateTable
 CREATE TABLE "PaidLookupUsage" (

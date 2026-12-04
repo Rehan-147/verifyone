@@ -321,13 +321,16 @@ model DncNumber {
   @@id([listId, number])
 }
 
-/// Cache of successful paid upstream lookup answers, keyed by kind + E.164 phone.
+/// Cache of successful paid upstream lookup answers, keyed by kind + owner + E.164 phone.
+/// Scoped per owner: one customer's paid vendor answer is never served to another customer.
 /// Only successful live answers are cached — vendor errors and "unavailable" never are —
-/// so a cache hit is always a real vendor answer, just an older one (max 7 days for RND).
+/// so a cache hit is always a real vendor answer, just an older one (max 24 hours for RND).
 model LookupCache {
   id        String   @id @default(cuid())
   /// Kind of lookup, e.g. "rnd" (reassigned-number).
   kind      String
+  /// The customer whose paid lookup produced this answer ("org:<id>" or "email:<address>").
+  ownerKey  String
   /// Destination phone in E.164 (e.g. +14155550123).
   phone     String
   /// The vendor answer (shape matches the adapter's live result).
@@ -335,7 +338,7 @@ model LookupCache {
   /// When the vendor answered; age is checked on read.
   fetchedAt DateTime @default(now())
 
-  @@unique([kind, phone])
+  @@unique([kind, ownerKey, phone])
 }
 
 /// Monthly counter of billable paid upstream lookups per customer, checked BEFORE a

@@ -1,7 +1,8 @@
 // Paid-lookup guards regression:
 //   a) the first full_stack check on a number makes exactly one mock RNDB vendor call;
-//   b) a second check on the same number within 7 days is served from the LookupCache
-//      (no vendor call; the receipt + checks show the cache source and age);
+//   b) a second check on the same number by the same customer within 24 hours is served
+//      from the LookupCache (no vendor call; the receipt + checks show the cache source and
+//      age), but another customer checking that number pays for its own live lookup;
 //   c) with an org cap of 2, the 3rd paid lookup does NOT call the vendor and returns
 //      REVIEW reassigned_check_unavailable with the cap flag set (fail-closed path);
 //   d) 10 concurrent paid lookups with a cap of 5 produce exactly 5 vendor calls;
@@ -79,7 +80,7 @@ console.log(`== paid-lookups (${DB ? 'postgres' : 'file'} mode)`);
 if (!DB) {
   for (const label of [
     'first full_stack check calls the mock RNDB once',
-    'second check within 7 days is served from the cache',
+    'second check within 24 hours is served from the same customer\'s cache',
     'cap 2: 3rd paid lookup → REVIEW reassigned_check_unavailable with cap flag',
     'cap 5: 10 concurrent paid lookups → exactly 5 vendor calls',
     'TrustedForm add-on charged only when the check ran',
@@ -116,7 +117,7 @@ async function usablePhone() {
   ok(after - before === 1, 'a: first full_stack check called the mock RNDB exactly once', { before, after });
 }
 
-// ── b) second check within 7 days comes from the cache ──
+// ── b) second check within 24 hours comes from the same customer's cache ──
 {
   const phone = await usablePhone();
   const org = await mkOrg('PaidLookup Org B');
@@ -126,7 +127,7 @@ async function usablePhone() {
   ok(mid - before === 1, 'b: first check called the vendor once', { before, mid });
   const second = await gate(org.api_key, phone, { profile: 'full_stack' });
   const after = await rndCalls();
-  ok(after === mid, 'b: second check within 7 days did NOT call the vendor again', { mid, after });
+  ok(after === mid, 'b: second check within 24 hours did NOT call the vendor again', { mid, after });
   ok(second.body?.checks?.reassigned?.from_cache === true, 'b: checks.reassigned shows from_cache', second.body?.checks?.reassigned);
   ok(Array.isArray(second.body?.data_sources) && second.body.data_sources.some((s) => s.id === 'fcc_rndb_cache'),
     'b: data_sources receipt shows the cached source', second.body?.data_sources);
@@ -134,6 +135,11 @@ async function usablePhone() {
     'b: receipt carries the cache age', second.body?.checks?.reassigned);
   ok(first.body?.data_sources?.some((s) => s.id === 'fcc_rndb') && !first.body?.data_sources?.some((s) => s.id === 'fcc_rndb_cache'),
     'b: the live check did not claim a cache source', first.body?.data_sources);
+  const other = await mkOrg('PaidLookup Org B2');
+  const third = await gate(other.api_key, phone, { profile: 'full_stack' });
+  const afterOther = await rndCalls();
+  ok(afterOther - after === 1 && third.body?.checks?.reassigned?.from_cache !== true,
+    'b: another customer checking the same number gets its own live lookup, not the cache', { after, afterOther, reassigned: third.body?.checks?.reassigned });
 }
 
 // ── c) cap 2 → the 3rd paid lookup fails closed with the cap flag ──

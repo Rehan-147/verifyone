@@ -134,7 +134,7 @@ function mockReassigned(phone: string) {
  * Reassigned-number resolution per gate profile.
  * - shield profile: no live RNDB call (latency budget). Dev mocks simulate;
  *   production reports unavailable (the fail-closed review path covers staleness).
- * - full_stack profile: cache first (Postgres mode), then a cap-checked live call
+ * - full_stack profile: this owner's cache first (Postgres mode, 24 h), then a cap-checked live call
  *   via rndb.ts (generic provider or Twilio).
  *
  * Cap guard: before ANY live vendor call, the per-organization monthly paid-lookup
@@ -149,7 +149,7 @@ async function reassignedFor(phone: string, liveNow: boolean, ownerKey: string |
   if (!liveNow) {
     return allowDevMocks() ? devSim : { reassigned: false, status: 'unavailable' };
   }
-  const cached = await readCachedReassigned(phone);
+  const cached = await readCachedReassigned(phone, ownerKey);
   if (cached) {
     return {
       reassigned: cached.reassigned === true,
@@ -170,7 +170,7 @@ async function reassignedFor(phone: string, liveNow: boolean, ownerKey: string |
       ...(reserve.used != null ? { cap_used: reserve.used } : {}),
     };
   }
-  const live = await fetchReassignedLive(phone);
+  const live = await fetchReassignedLive(phone, ownerKey);
   if (live.status === 'live') {
     return { reassigned: live.reassigned === true, status: 'live', date: live.date };
   }
