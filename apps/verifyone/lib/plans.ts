@@ -6,6 +6,18 @@
 // The charge amount is set by the Dodo product, not by this file — updating
 // this file changes display + metadata + granted credits only.
 // normalizePlanKey keeps legacy aliases (AGENT/AGENCY/COMPLIANCE_PRO) working.
+//
+// paidLookupCapMonthly — per-organization monthly cap on PAID upstream lookups
+// (live reassigned-number checks + TrustedForm verifications; kinds counted
+// separately, cache hits never count). Sized from vendor COGS, not credits:
+//   - TrustedForm ≈ $0.02/verify (the expensive kind; RNDB ≈ $0.008/live check)
+//   - COGS budget at the ≈60% gross-margin target = price × 40%
+//   - cap = floor(price × 0.4 / $0.02), rounded to a clean number
+//     LITE $99×0.4/$0.02 = 1,980 → 2,000 · STARTER $299 → 6,000
+//     GROWTH $899 → 18,000 · PRO $2,399 → 48,000
+// Even a customer who maxes BOTH kinds stays profitable (e.g. STARTER:
+// 6,000×$0.02 + 6,000×$0.008 = $168 < $299), and the credit meter binds before
+// the cap for RND-only usage (full_stack = 5 credits/check).
 
 export const PLANS = {
   LITE: {
@@ -15,6 +27,7 @@ export const PLANS = {
     priceUsd: 99,
     credits: 5_000,
     shieldChecksMonthly: 5_000,
+    paidLookupCapMonthly: 2_000,
     blurb: 'For solo AI voice builders trying VerifyOne on a first campaign.',
     features: [
       'Phone gate with core checks',
@@ -30,6 +43,7 @@ export const PLANS = {
     priceUsd: 299,
     credits: 30_000,
     shieldChecksMonthly: 30_000,
+    paidLookupCapMonthly: 6_000,
     blurb: 'For teams validating AI outbound campaigns.',
     features: [
       'Phone gate with core checks',
@@ -45,6 +59,7 @@ export const PLANS = {
     priceUsd: 899,
     credits: 120_000,
     shieldChecksMonthly: 120_000,
+    paidLookupCapMonthly: 18_000,
     blurb: 'For agencies and teams running recurring outbound campaigns.',
     features: [
       'Higher volume',
@@ -61,6 +76,7 @@ export const PLANS = {
     priceUsd: 2399,
     credits: 400_000,
     shieldChecksMonthly: 400_000,
+    paidLookupCapMonthly: 48_000,
     blurb: 'For AI platforms, BPOs, and compliance-sensitive teams.',
     features: [
       'MCP AI-agent endpoint',
@@ -74,6 +90,10 @@ export const PLANS = {
 export type PlanName = keyof typeof PLANS;
 
 export const PLAN_ORDER: PlanName[] = ['LITE', 'STARTER', 'GROWTH', 'PRO'];
+
+/** Cap for FREE/trial accounts (no paid plan). 1,000 trial credits would allow
+ *  ~333 TrustedForm verifies; 200 caps that comped exposure at ≈$4 of COGS. */
+export const FREE_PAID_LOOKUP_CAP_MONTHLY = 200;
 
 export function normalizePlanKey(input: string): PlanName | null {
   const u = String(input || '').toUpperCase().replace(/-/g, '_');

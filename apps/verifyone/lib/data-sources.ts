@@ -147,6 +147,8 @@ export type DataSourceReceipt = {
   status: 'loaded' | 'missing' | 'live' | 'derived' | 'customer' | 'failed' | 'not_checked';
   refreshed_at?: string;
   records?: number;
+  /** Whole-day age of a cached answer (set on cache-source receipts, e.g. fcc_rndb_cache). */
+  age_days?: number;
   /** Self-serve launch hint shown when a checkable source is not contributing. */
   fix_hint?: string;
 };

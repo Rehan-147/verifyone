@@ -10,7 +10,7 @@ import { sealEvidence, checkAndBumpQuota, saveTicket } from '../../../../../lib/
 import { authenticate, meter, rateLimit, creditsAvailable, hasKeyHeader, clientIp } from '../../../../../lib/auth';
 import { ownerKeyFor } from '../../../../../lib/platform-credentials';
 import { formatPublicGateResponse } from '../../../../../lib/gate-contract';
-import { gateBundleCredits, resolveGateProfile } from '../../../../../lib/credits';
+import { gateBundleCredits, gateChargeCredits, resolveGateProfile } from '../../../../../lib/credits';
 import { evaluateShieldReadiness } from '../../../../../lib/compliance-policy';
 import { buildDataSourceReceipts } from '../../../../../lib/compliance-cache';
 import { persistenceUnavailableResponse } from '../../../../../lib/persistence-response';
@@ -114,14 +114,17 @@ export async function POST(req: NextRequest) {
     }
     const { evidence, persistence } = sealed;
     if (acc && result.reason !== 'gate_unavailable_fail_closed' && result.reason !== 'fail_open_gate_unavailable') {
-      const m = await meter(acc, bundleCredits, `/api/v1/gate/phone:${profile}`);
+      // Charge the TrustedForm add-on only when the cert check actually ran against the
+      // vendor (verified/invalid) — never for unconfigured/skipped/error/cap-hit checks.
+      const chargedCredits = gateChargeCredits(profile, result.checks);
+      const m = await meter(acc, chargedCredits, `/api/v1/gate/phone:${profile}`);
       creditsLeft = m.creditsLeft;
-      if (m.race) console.warn('[billing] credit debit race after phone gate decision', { email: acc.email, cost: bundleCredits });
+      if (m.race) console.warn('[billing] credit debit race after phone gate decision', { email: acc.email, cost: chargedCredits });
     }
     const pub = formatPublicGateResponse(result, {
       evidence_id: evidence.evidence_id,
       profile,
-      bundle_credits: bundleCredits,
+      bundle_credits: gateChargeCredits(profile, result.checks),
       live_hlr: profile === 'full_stack',
       upstream_live: result.upstream_live,
     });
@@ -161,9 +164,12 @@ export async function POST(req: NextRequest) {
   }
   const { evidence, persistence } = sealed;
   if (acc && result.reason !== 'gate_unavailable_fail_closed' && result.reason !== 'fail_open_gate_unavailable') {
-    const m = await meter(acc, bundleCredits, `/api/v1/gate/phone:${profile}`);
+    // Charge the TrustedForm add-on only when the cert check actually ran against the
+    // vendor (verified/invalid) — never for unconfigured/skipped/error/cap-hit checks.
+    const chargedCredits = gateChargeCredits(profile, result.checks);
+    const m = await meter(acc, chargedCredits, `/api/v1/gate/phone:${profile}`);
     creditsLeft = m.creditsLeft;
-    if (m.race) console.warn('[billing] credit debit race after phone gate decision', { email: acc.email, cost: bundleCredits });
+    if (m.race) console.warn('[billing] credit debit race after phone gate decision', { email: acc.email, cost: chargedCredits });
   }
 
   const pub = formatPublicGateResponse(result, {
@@ -185,7 +191,7 @@ export async function POST(req: NextRequest) {
       fresh_for_hours: result.fresh_for_hours,
       plan,
       usage,
-      bundle: { profile, credits_charged: result.reason === 'gate_unavailable_fail_closed' || result.reason === 'fail_open_gate_unavailable' ? 0 : bundleCredits, label: 'AI Outbound Shield Suite' },
+      bundle: { profile, credits_charged: result.reason === 'gate_unavailable_fail_closed' || result.reason === 'fail_open_gate_unavailable' ? 0 : gateChargeCredits(profile, result.checks), label: 'AI Outbound Shield Suite' },
       ...(creditsLeft !== undefined ? { credits_left: creditsLeft } : {}),
       ...('review_id' in result && result.review_id ? { review_id: result.review_id } : {}),
       ...('approval_status' in result && result.approval_status ? { approval_status: result.approval_status } : {}),

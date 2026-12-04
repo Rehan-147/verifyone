@@ -21,6 +21,9 @@ model Organization {
   callCap24h   Int?
   /// Dodo subscription currently paying for this organization (set by subscription webhooks).
   dodoSubscriptionId String? @unique
+  /// Optional customer/admin override of the monthly paid-upstream-lookup cap.
+  /// Null = use the plan default (PLANS[plan].paidLookupCapMonthly, or the FREE trial cap).
+  paidLookupCap Int?
   apiKeys      ApiKey[]
   creditLedger CreditLedger[]
   createdAt    DateTime       @default(now())
@@ -316,4 +319,43 @@ model DncNumber {
   list   DncList @relation(fields: [listId], references: [id], onDelete: Cascade)
 
   @@id([listId, number])
+}
+
+/// Cache of successful paid upstream lookup answers, keyed by kind + owner + E.164 phone.
+/// Scoped per owner: one customer's paid vendor answer is never served to another customer.
+/// Only successful live answers are cached — vendor errors and "unavailable" never are —
+/// so a cache hit is always a real vendor answer, just an older one (max 24 hours for RND).
+model LookupCache {
+  id        String   @id @default(cuid())
+  /// Kind of lookup, e.g. "rnd" (reassigned-number).
+  kind      String
+  /// The customer whose paid lookup produced this answer ("org:<id>" or "email:<address>").
+  ownerKey  String
+  /// Destination phone in E.164 (e.g. +14155550123).
+  phone     String
+  /// The vendor answer (shape matches the adapter's live result).
+  result    Json
+  /// When the vendor answered; age is checked on read.
+  fetchedAt DateTime @default(now())
+
+  @@unique([kind, ownerKey, phone])
+}
+
+/// Monthly counter of billable paid upstream lookups per customer, checked BEFORE a
+/// vendor is called so one customer can never run up an unbounded upstream bill.
+/// ownerKey uses the same identity as the rest of the gate: "org:<id>" for
+/// organization accounts and "email:<address>" for legacy email accounts — both can
+/// trigger paid lookups, so both must be capped.
+model PaidLookupUsage {
+  id        String   @id @default(cuid())
+  ownerKey  String
+  /// Month in "YYYY-MM" (UTC).
+  month     String
+  /// Kind of paid lookup: "rnd" | "trustedform".
+  kind      String
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([ownerKey, month, kind])
+  @@index([ownerKey, month])
 }

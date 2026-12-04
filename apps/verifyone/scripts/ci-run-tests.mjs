@@ -38,17 +38,23 @@ if (dbMode && process.env.VERIFYONE_ALLOW_REMOTE_TEST_DB !== '1') {
 const children = new Set();
 const results = [];
 let sandbox;
+let sandboxTf;
 let cleaning;
+async function stopChild(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  else { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }
+  await new Promise(resolve => child.once('exit', resolve));
+}
 async function cleanup() {
   if (cleaning) return cleaning;
   cleaning = (async () => {
     for (const child of children) {
-      if ((child.exitCode !== null || child.signalCode !== null)) continue;
-      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-      else { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }
+      await stopChild(child);
     }
     await Promise.all([...children].map(child => (child.exitCode !== null || child.signalCode !== null) ? null : new Promise(resolve => child.once('exit', resolve))));
     if (sandbox) await rm(sandbox, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    if (sandboxTf) await rm(sandboxTf, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   })();
   return cleaning;
 }
@@ -73,13 +79,15 @@ try {
   results.push({ suite: 'test-npa-coverage', status: coverageCode === 0 ? 'PASS' : 'FAIL', seconds: ((Date.now() - coverageStarted) / 1000).toFixed(1) });
 
   await freePort(3200);
+  await freePort(3201);
   await freePort(3999);
   // Run a disposable app copy: local credentials, registries, ledgers and Next output stay untouched.
-  sandbox = await mkdtemp(path.join(root, '.ci-run-'));
-  await cp(app, sandbox, { recursive: true, filter: source => {
+  const copyFilter = source => {
     const name = path.basename(source);
     return !['node_modules', '.next', '.data', '.git'].includes(name) && !name.startsWith('.env');
-  } });
+  };
+  sandbox = await mkdtemp(path.join(root, '.ci-run-'));
+  await cp(app, sandbox, { recursive: true, filter: copyFilter });
   const env = { ...process.env, NODE_ENV: 'development', VERIFYONE_CREDENTIALS_KEY: randomBytes(32).toString('base64'),
     VERIFYONE_TEST_HOOKS: '1',
     VAPI_API_BASE: 'http://localhost:3999', RETELL_API_BASE: 'http://localhost:3999',
@@ -89,7 +97,13 @@ try {
     DODO_API_BASE: 'http://localhost:3999', DODO_PAYMENTS_API_KEY: 'test_dodo_key_0000',
     DODO_PAYMENTS_WEBHOOK_KEY: 'whsec_' + randomBytes(24).toString('base64'),
     DODO_PRODUCT_LITE: 'prod_test_lite', DODO_PRODUCT_STARTER: 'prod_test_starter',
-    DODO_PRODUCT_GROWTH: 'prod_test_growth', DODO_PRODUCT_PRO: 'prod_test_pro' };
+    DODO_PRODUCT_GROWTH: 'prod_test_growth', DODO_PRODUCT_PRO: 'prod_test_pro',
+    // Paid-lookup tests: the RNDB generic provider points at the mock. TrustedForm is
+    // deliberately NOT configured on this server: test-reviews depends on a cert URL with
+    // no key yielding 'unconfigured' → REVIEW consent_cert_unverified (with a key it would
+    // be 'skipped' → DENY). The paid-lookups suite runs against its own TF-configured
+    // server (port 3201, sandboxTf below).
+    RNDB_API_URL: 'http://localhost:3999/rnd', RNDB_API_KEY: 'test_rnd_key' };
   // The test server must never pick up real Clerk keys: billing tests use API keys only.
   for (const k of Object.keys(env)) if (k.includes('CLERK')) delete env[k];
   if (!dbMode) {
@@ -131,6 +145,41 @@ try {
     const child = start([path.join(app, 'scripts', suite + '.mjs')], env, sandbox);
     const code = await new Promise(resolve => { child.once('exit', code => resolve(code ?? 1)); child.once('error', () => resolve(1)); });
     results.push({ suite, status: code === 0 ? 'PASS' : 'FAIL', seconds: ((Date.now() - started) / 1000).toFixed(1) });
+  }
+
+  // ── test-paid-lookups: own server with TRUSTEDFORM_* configured ──────────────
+  // The main server keeps TF unconfigured (see env note above). The TrustedForm charging
+  // check needs the key set, so this suite gets a second disposable server on :3201.
+  {
+    const started = Date.now();
+    let nextTf;
+    try {
+      sandboxTf = await mkdtemp(path.join(root, '.ci-run-'));
+      await cp(app, sandboxTf, { recursive: true, filter: copyFilter });
+      const envTf = { ...env, TRUSTEDFORM_API_KEY: 'test_tf_key', TRUSTEDFORM_API_URL: 'http://localhost:3999', BASE_URL: 'http://localhost:3201' };
+      nextTf = start([require.resolve('next/dist/bin/next'), 'dev', '-p', '3201'], envTf, sandboxTf);
+      const tfDeadline = Date.now() + 180000;
+      let tfReady = false;
+      while (Date.now() < tfDeadline) {
+        if (nextTf.exitCode !== null || nextTf.signalCode !== null) throw new Error('TF server exited before readiness');
+        try {
+          const response = await fetch(envTf.BASE_URL + '/api/v1/registry-health', { signal: AbortSignal.timeout(3000) });
+          if (response.status === 200) { tfReady = true; break; }
+        } catch {}
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      if (!tfReady) throw new Error('TF server readiness timed out after 180 seconds');
+      const child = start([path.join(app, 'scripts', 'test-paid-lookups.mjs')], envTf, sandboxTf);
+      const code = await new Promise(resolve => { child.once('exit', code => resolve(code ?? 1)); child.once('error', () => resolve(1)); });
+      results.push({ suite: 'test-paid-lookups', status: code === 0 ? 'PASS' : 'FAIL', seconds: ((Date.now() - started) / 1000).toFixed(1) });
+    } catch (error) {
+      console.error(error);
+      results.push({ suite: 'test-paid-lookups', status: 'FAIL', seconds: ((Date.now() - started) / 1000).toFixed(1) });
+    } finally {
+      await stopChild(nextTf);
+      if (sandboxTf) await rm(sandboxTf, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {});
+      sandboxTf = null;
+    }
   }
   process.exitCode = results.some(result => result.status === 'FAIL') ? 1 : 0;
 } catch (error) {
