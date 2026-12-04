@@ -84,3 +84,14 @@ export async function revokeOrgApiKey(orgId: string, keyId: string) {
   });
   return result.count > 0;
 }
+
+/** Set the org's monthly paid-lookup cap override (null = plan default). */
+export async function setOrgPaidLookupCap(orgId: string, cap: number | null) {
+  if (!dbEnabled()) throw new Error('persistence_unavailable');
+  if (cap !== null && (!Number.isInteger(cap) || cap < 0)) throw new Error('invalid_paid_lookup_cap');
+  return prisma.organization.update({
+    where: { id: orgId },
+    data: { paidLookupCap: cap },
+    select: { id: true, paidLookupCap: true },
+  });
+}

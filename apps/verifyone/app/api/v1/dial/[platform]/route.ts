@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate, creditsAvailable, meter, rateLimit } from '@/lib/auth';
 import { normalizePhone, sealEvidence } from '@/lib/audit-store';
-import { gateBundleCredits, resolveGateProfile } from '@/lib/credits';
+import { gateBundleCredits, gateChargeCredits, resolveGateProfile } from '@/lib/credits';
 import { gateDeadlineMs, runPhoneGateDecision } from '@/lib/gate-service';
 import { releaseAttempt } from '@/lib/frequency';
 import { completeDialIdempotency, claimDialIdempotency, getPlatformCredential, ownerKeyFor, releaseDialIdempotency, type CredentialDefaults, type VoicePlatform } from '@/lib/platform-credentials';
@@ -107,11 +107,12 @@ export async function POST(req: NextRequest, { params }: Params) {
     return failBeforeDial('persistence_unavailable', 503);
   }
   if (!unavailableReasons.has(result.reason)) {
+    // Charge the TrustedForm add-on only when the cert check actually ran (verified/invalid).
     let debit;
-    try { debit = await meter(acc, cost, `/api/v1/dial/${platform}:${profile}`); }
+    try { debit = await meter(acc, gateChargeCredits(profile, result.checks), `/api/v1/dial/${platform}:${profile}`); }
     catch { return failBeforeDial('persistence_unavailable', 503); }
     if (!debit.metered) return failBeforeDial('insufficient_credits', 402);
-    if (debit.race) console.warn('[billing] credit debit race after dial gate decision', { email: acc.email, cost });
+    if (debit.race) console.warn('[billing] credit debit race after dial gate decision', { email: acc.email, cost: gateChargeCredits(profile, result.checks) });
   }
 
   const publicDecision = result.decision === 'allow' ? 'ALLOW' : result.decision === 'review' ? 'REVIEW' : 'DENY';

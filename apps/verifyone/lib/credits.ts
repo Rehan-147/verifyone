@@ -2,8 +2,12 @@ export const CREDIT_COSTS = { phone: 1, email: 1, ip: 1, spam: 1, hlr: 5, mnp: 3
 
 /** Metered add-ons: premium vendor fees that must pass through, not absorb into a plan. */
 export const ADDON_CREDITS = {
-  /** TrustedForm certificate verification (per-cert vendor fee) */
-  trustedform_verify: 1,
+  /** TrustedForm certificate verification (per-cert vendor fee).
+   *  Must cover ActiveProspect's per-verify price (~$0.02/cert): at the cheapest
+   *  tier (PRO, ~$0.006/credit) 3 credits ≈ $0.018 of revenue per verify, so the
+   *  vendor fee has to stay under that. Never lower this without re-checking the
+   *  per-verify price and the paid-lookup cap math in lib/plans.ts. */
+  trustedform_verify: 3,
 } as const;
 
 /** One metered transaction = phone validation + DNC + litigator (AI Outbound Shield). */
@@ -31,6 +35,18 @@ export function gateBundleCredits(profile?: string, opts?: { trustedform?: boole
   const p = (profile || 'ai_outbound_shield') as GateProfile;
   const base = GATE_BUNDLES[p]?.credits ?? GATE_BUNDLES.ai_outbound_shield.credits;
   return base + (opts?.trustedform ? ADDON_CREDITS.trustedform_verify : 0);
+}
+
+/**
+ * Credits actually charged for a completed gate decision. The TrustedForm add-on is
+ * charged ONLY when the certificate check actually ran against the vendor (status
+ * 'verified' or 'invalid' — the vendor answered). 'unconfigured', 'skipped', 'error'
+ * and cap-hit decisions did not complete a billable vendor verification and must not
+ * be charged the add-on.
+ */
+export function gateChargeCredits(profile: string, checks?: { consent?: { trustedform?: { status?: string } } }): number {
+  const status = checks?.consent?.trustedform?.status;
+  return gateBundleCredits(profile, { trustedform: status === 'verified' || status === 'invalid' });
 }
 
 export function resolveGateProfile(body: { profile?: string; live_hlr?: boolean }): GateProfile {

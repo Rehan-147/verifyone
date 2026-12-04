@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { PLANS, PLAN_ORDER } from '../lib/plans';
+import { ADDON_CREDITS, GATE_BUNDLES } from '../lib/credits';
 
 const tabs = ['Overview', 'Compliance Gate', 'Bulk CSV', 'API Keys', 'Billing'];
 
@@ -24,6 +25,7 @@ export default function Dashboard() {
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [paidLookups, setPaidLookups] = useState<any>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('upgraded=1')) {
@@ -44,6 +46,7 @@ export default function Dashboard() {
         if (d.credits != null) setCredits(d.credits);
         if (d.plan) setPlan(d.plan);
         if (d.email) setAccountEmail(d.email);
+        setPaidLookups(d.paid_lookups ?? null);
       })
       .catch(() => {});
   }, [apiKey]);
@@ -449,11 +452,21 @@ export default function Dashboard() {
 
         {activeTab === 'Billing' && (
           <div className="dp-card p-6">
-            <h2 className="font-bold text-lg text-ink font-display mb-2">Manage Subscription & Credits</h2>
-            <p className="text-ink-secondary text-sm mb-6">
-              One universal credit balance: shield = 1 credit/check · full_stack (live HLR + RNDB) = 5 · TrustedForm verification = +1.
+            <h2 className="font-bold text-lg text-ink font-display mb-2">Manage Subscription &amp; Credits</h2>
+            <p className="text-ink-secondary text-sm mb-4">
+              One universal credit balance: shield = {GATE_BUNDLES.ai_outbound_shield.credits} credit/check · full_stack (live HLR + RNDB) = {GATE_BUNDLES.full_stack.credits} · TrustedForm verification = +{ADDON_CREDITS.trustedform_verify}.
               Payments handled by Dodo Payments (merchant of record). Live balances and meters: <code className="bg-ground-muted border border-rule px-1 py-0.5 rounded text-ink font-mono">/api/v1/account/usage</code>.
             </p>
+            {paidLookups && (
+              <div className="mb-6 rounded-lg border border-rule bg-ground-muted px-4 py-3 text-xs text-ink-secondary">
+                <span className="font-semibold text-ink">Paid upstream lookups — {paidLookups.month}:</span>{' '}
+                {paidLookups.used.total.toLocaleString('en-US')}
+                {paidLookups.cap != null ? ` of ${paidLookups.cap.toLocaleString('en-US')} cap` : ' (no cap)'}
+                {' · '}reassigned-number: {paidLookups.used.rnd.toLocaleString('en-US')}
+                {' · '}TrustedForm: {paidLookups.used.trustedform.toLocaleString('en-US')}
+                {' · '}cached answers do not count against the cap.
+              </div>
+            )}
             {checkoutNotice && <p className="mb-4 text-xs text-ink-secondary border border-rule bg-ground-muted rounded-lg px-4 py-2">{checkoutNotice}</p>}
             <div className="grid md:grid-cols-3 gap-4">
               {PLAN_ORDER.map((key, idx) => {

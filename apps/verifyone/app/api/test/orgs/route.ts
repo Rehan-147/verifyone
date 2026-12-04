@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { dbEnabled } from '@/lib/db';
-import { createOrgApiKey, getOrCreateOrganization } from '@/lib/orgs';
+import { createOrgApiKey, getOrCreateOrganization, setOrgPaidLookupCap } from '@/lib/orgs';
 
 export const runtime = 'nodejs';
 
@@ -23,10 +23,16 @@ export async function POST(req: NextRequest) {
   const keyName = typeof body.keyName === 'string' && body.keyName.trim() ? body.keyName.trim() : 'Test key';
 
   const org = await getOrCreateOrganization(clerkOrgId, name);
+  // Test hook: optionally set the monthly paid-lookup cap override for this org.
+  let paidLookupCap: number | null = org.paidLookupCap ?? null;
+  if (typeof body.paidLookupCap === 'number' && Number.isFinite(body.paidLookupCap)) {
+    const updated = await setOrgPaidLookupCap(org.id, Math.max(0, Math.floor(body.paidLookupCap)));
+    paidLookupCap = updated.paidLookupCap;
+  }
   const { key, record } = await createOrgApiKey(org.id, keyName, 'user_test');
   return NextResponse.json(
     {
-      org: { id: org.id, clerkOrgId: org.clerkOrgId, name: org.name, plan: org.plan, credits: org.credits },
+      org: { id: org.id, clerkOrgId: org.clerkOrgId, name: org.name, plan: org.plan, credits: org.credits, paidLookupCap },
       api_key: key,
       key_id: record.id,
     },

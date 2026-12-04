@@ -19,8 +19,9 @@ import { litigatorCheck, dncLocalCheck } from './compliance-cache';
 import type { GateProfile } from './credits';
 import { evaluateShieldReadiness, allowDevMocks } from './compliance-policy';
 import { buildDataSourceReceipts } from './compliance-cache';
-import { checkReassigned } from './rndb';
+import { readCachedReassigned, fetchReassignedLive } from './rndb';
 import { verifyTrustedForm, extractTrustedFormCertId } from './trustedform';
+import { reservePaidLookup } from './paid-lookups';
 import type { Account } from './auth';
 import { NPA } from './data/npa';
 import { STATE_CALLING_RULES } from './data/state-calling-rules';
@@ -42,7 +43,21 @@ export type GateChecks = {
   disconnected: boolean;
   litigator: { status: 'checked' | 'not_checked'; hit: boolean; list?: string };
   dnc: { status?: 'checked' | 'not_checked'; listed: boolean; source: string; area_code?: string };
-  reassigned: { reassigned: boolean; date?: string; status: 'unavailable' | 'simulated' | 'live' };
+  reassigned: {
+    reassigned: boolean;
+    date?: string;
+    status: 'unavailable' | 'simulated' | 'live';
+    /** True when the answer came from the Postgres lookup cache (no vendor call was made). */
+    from_cache?: boolean;
+    /** When the vendor originally answered (cache hits only). */
+    cached_at?: string;
+    /** Whole-day age of the cached answer (cache hits only). */
+    cache_age_days?: number;
+    /** True when the live vendor call was refused because the org's monthly paid-lookup cap is reached. */
+    cap_hit?: boolean;
+    cap?: number;
+    cap_used?: number;
+  };
   consent: {
     declared: boolean;
     type: string;
@@ -51,6 +66,8 @@ export type GateChecks = {
       status: 'verified' | 'invalid' | 'unconfigured' | 'skipped' | 'error';
       cert_id?: string;
       captured_at?: string;
+      /** True when the vendor verification was refused because the monthly paid-lookup cap is reached. */
+      cap_hit?: boolean;
     };
   };
   calling_hours: {
@@ -117,14 +134,43 @@ function mockReassigned(phone: string) {
  * Reassigned-number resolution per gate profile.
  * - shield profile: no live RNDB call (latency budget). Dev mocks simulate;
  *   production reports unavailable (the fail-closed review path covers staleness).
- * - full_stack profile: live check via rndb.ts (generic provider or Twilio).
+ * - full_stack profile: cache first (Postgres mode), then a cap-checked live call
+ *   via rndb.ts (generic provider or Twilio).
+ *
+ * Cap guard: before ANY live vendor call, the per-organization monthly paid-lookup
+ * counter is incremented atomically. When the cap is reached (or the counter cannot
+ * be incremented — fail-closed), the vendor is NOT called and the check reports
+ * 'unavailable' + cap_hit so the existing fail-closed ladder runs (REVIEW
+ * reassigned_check_unavailable). Dev mocks deliberately do NOT mask a cap hit.
+ * Cache hits never consume the cap.
  */
-async function reassignedFor(phone: string, liveNow: boolean): Promise<GateChecks['reassigned']> {
+async function reassignedFor(phone: string, liveNow: boolean, ownerKey: string | null | undefined): Promise<GateChecks['reassigned']> {
   const devSim = mockReassigned(phone);
   if (!liveNow) {
     return allowDevMocks() ? devSim : { reassigned: false, status: 'unavailable' };
   }
-  const live = await checkReassigned(phone);
+  const cached = await readCachedReassigned(phone);
+  if (cached) {
+    return {
+      reassigned: cached.reassigned === true,
+      status: 'live',
+      date: cached.date,
+      from_cache: true,
+      cached_at: cached.cached_at,
+      cache_age_days: cached.cache_age_days,
+    };
+  }
+  const reserve = await reservePaidLookup(ownerKey, 'rnd');
+  if (!reserve.allowed) {
+    return {
+      reassigned: false,
+      status: 'unavailable' as const,
+      cap_hit: true,
+      ...(reserve.cap != null ? { cap: reserve.cap } : {}),
+      ...(reserve.used != null ? { cap_used: reserve.used } : {}),
+    };
+  }
+  const live = await fetchReassignedLive(phone);
   if (live.status === 'live') {
     return { reassigned: live.reassigned === true, status: 'live', date: live.date };
   }
@@ -221,14 +267,35 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
   // TrustedForm consent-certificate verification. Live network check only on the
   // full_stack profile (latency budget: shield stays sub-100ms); with a cert URL
   // but no key we mark 'unconfigured' instead of pretending the cert was checked.
+  // Cap guard: before the paid vendor verification, the per-organization monthly
+  // paid-lookup counter is incremented atomically. When the cap is reached (or the
+  // counter cannot be incremented — fail-closed) the vendor is NOT called and the
+  // check reports status 'error' + cap_hit so the existing fail-closed ladder runs
+  // (REVIEW consent_cert_unverified). The add-on is never charged for a check that
+  // did not complete (see gateChargeCredits in lib/credits.ts).
   const certUrl = input.consent?.trustedform_cert_url?.trim();
   const certId = extractTrustedFormCertId(certUrl) || undefined;
   const tfKey = !!process.env.TRUSTEDFORM_API_KEY?.trim();
-  const trustedform: Awaited<ReturnType<typeof verifyTrustedForm>> | { status: 'unconfigured' | 'skipped'; cert_id?: string } = certUrl
-    ? wantLiveHlr && tfKey
-      ? await verifyTrustedForm(certUrl, { phone: n })
-      : { status: tfKey ? 'skipped' : 'unconfigured', cert_id: certId }
-    : { status: 'skipped' };
+  type TrustedFormCheck = {
+    status: 'verified' | 'invalid' | 'unconfigured' | 'skipped' | 'error';
+    cert_id?: string;
+    captured_at?: string;
+    checks_url?: string;
+    cap_hit?: boolean;
+  };
+  let trustedform: TrustedFormCheck;
+  if (!certUrl) {
+    trustedform = { status: 'skipped' };
+  } else if (!wantLiveHlr || !tfKey) {
+    trustedform = { status: tfKey ? 'skipped' : 'unconfigured', cert_id: certId };
+  } else {
+    const reserve = await reservePaidLookup(input.ownerKey, 'trustedform');
+    if (!reserve.allowed) {
+      trustedform = { status: 'error', cert_id: certId, cap_hit: true };
+    } else {
+      trustedform = await verifyTrustedForm(certUrl, { phone: n });
+    }
+  }
 
   const mode = input.mode === 'fail_open' ? 'fail_open' : 'fail_closed';
   let internalDnc: { evaluated: boolean; listed: boolean; entry_requested_at?: string } = { evaluated: false, listed: false };
@@ -314,7 +381,7 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
   } else {
     dnc = mockDNC(n);
   }
-  const reassigned = await reassignedFor(n, wantLiveHlr);
+  const reassigned = await reassignedFor(n, wantLiveHlr, input.ownerKey);
   const hours = callingHoursFor(n, now);
 
   // Frequency caps (state law + optional customer cap). A read failure for an authenticated
@@ -347,6 +414,7 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
             status: trustedform.status,
             cert_id: (trustedform as { cert_id?: string }).cert_id || certId,
             captured_at: (trustedform as { captured_at?: string }).captured_at,
+            ...((trustedform as { cap_hit?: boolean }).cap_hit ? { cap_hit: true } : {}),
           }
         : undefined,
     },
@@ -432,6 +500,18 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
   }
 
   const data_sources = buildDataSourceReceipts({ upstream_live, telnyx_configured: !!process.env.TELNYX_API_KEY });
+  // Audit trail: when the reassigned-number answer came from the cache, say so —
+  // an auditor must be able to see the decision used a cached vendor answer, and
+  // how old it is, instead of assuming a fresh live lookup.
+  if (reassigned.from_cache) {
+    data_sources.push({
+      id: 'fcc_rndb_cache',
+      vendor: 'FCC RNDB (cached answer)',
+      status: 'loaded',
+      refreshed_at: reassigned.cached_at,
+      age_days: reassigned.cache_age_days,
+    });
+  }
   if (certUrl) {
     data_sources.push({
       id: 'trustedform_consent',

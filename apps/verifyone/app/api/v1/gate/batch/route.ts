@@ -9,7 +9,7 @@ import { runPhoneGate } from '../../../../../lib/gate';
 import { sealEvidence, checkAndBumpQuota } from '../../../../../lib/audit-store';
 import { authenticate, meter, rateLimit, creditsAvailable, hasKeyHeader, clientIp } from '../../../../../lib/auth';
 import { ownerKeyFor } from '../../../../../lib/platform-credentials';
-import { gateBundleCredits, resolveGateProfile } from '../../../../../lib/credits';
+import { gateBundleCredits, gateChargeCredits, resolveGateProfile } from '../../../../../lib/credits';
 import { persistenceUnavailableResponse } from '../../../../../lib/persistence-response';
 
 const CORS = {
@@ -63,6 +63,10 @@ export async function POST(req: NextRequest) {
 
   const started = Date.now();
   let creditsLeft: number | undefined;
+  // Actual charge: summed per item. The TrustedForm add-on applies only to items whose
+  // cert check actually ran against the vendor (verified/invalid) — never for
+  // unconfigured/skipped/error/cap-hit checks (see gateChargeCredits).
+  let chargedCredits = 0;
   const results = await pool(items, 20, async (item) => {
     if (!item?.phone) return { id: item?.id, decision: 'skip', reason: 'no_phone' };
     try {
@@ -76,6 +80,7 @@ export async function POST(req: NextRequest) {
         consent,
         decision: gate.decision, reason: gate.reason, checks: gate.checks, callerKey: acc?.email || 'ip:' + ip,
       });
+      chargedCredits += gateChargeCredits(profile, gate.checks);
       return {
         id: item.id ?? null,
         decision: gate.decision, reason: gate.reason,
@@ -94,9 +99,9 @@ export async function POST(req: NextRequest) {
     typeof r.evidence_id === 'string' && r.reason !== 'gate_unavailable_fail_closed' && r.reason !== 'fail_open_gate_unavailable' && r.reason !== 'gate_unavailable',
   ).length;
   if (acc && billableCount) {
-    const m = await meter(acc, billableCount * perItemCost, `/api/v1/gate/batch:${profile}`);
+    const m = await meter(acc, chargedCredits, `/api/v1/gate/batch:${profile}`);
     creditsLeft = m.creditsLeft;
-    if (m.race) console.warn('[billing] credit debit race after batch decisions', { email: acc.email, cost: billableCount * perItemCost });
+    if (m.race) console.warn('[billing] credit debit race after batch decisions', { email: acc.email, cost: chargedCredits });
   }
 
   const byReason: Record<string, number> = {};
@@ -107,7 +112,7 @@ export async function POST(req: NextRequest) {
     batch_id: 'bt_' + Math.random().toString(36).slice(2, 10),
     summary: { total: results.length, allow, block: results.length - allow, by_reason: byReason },
     results,
-    metered: acc ? { credits_used: billableCount * perItemCost, credits_left: creditsLeft } : { plan: 'FREE', free_tier_limit: 200 },
+    metered: acc ? { credits_used: chargedCredits, credits_left: creditsLeft } : { plan: 'FREE', free_tier_limit: 200 },
     latency_ms: Date.now() - started,
   }, { headers: CORS });
 }

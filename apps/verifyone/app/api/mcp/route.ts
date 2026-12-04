@@ -12,7 +12,7 @@ import { sealEvidence, checkAndBumpQuota } from '../../../lib/audit-store'
 import { meter, creditsAvailable } from '../../../lib/auth'
 import { validatePhone, verifyEmail, ipLookup } from '../../../lib/validators'
 import { formatPublicGateResponse } from '../../../lib/gate-contract'
-import { gateBundleCredits, resolveGateProfile } from '../../../lib/credits'
+import { gateBundleCredits, gateChargeCredits, resolveGateProfile } from '../../../lib/credits'
 import { persistenceUnavailableResponse } from '../../../lib/persistence-response'
 const TOOLS = [
   { name:'check_call_allowed', description:'PRE-DIAL FIREWALL for AI voice (Vapi/Retell/Bland). Returns decision ALLOW|DENY|REVIEW, reason (DNC_NATIONAL_VIOLATION, DNC_AREA_CODE_NOT_LOADED, LITIGATOR_TRAP when enabled, PASS, ...), evidence_id. Litigator scrub runs before DNC when a feed is enabled on your account (otherwise reported as not_checked). Default profile ai_outbound_shield = sub-100ms, 1 bundled credit. Dial ONLY on ALLOW.', inputSchema:{type:'object', properties:{phone:{type:'string'}, channel:{type:'string', enum:['voice','sms']}, consent:{type:'object'}, profile:{type:'string', enum:['ai_outbound_shield','full_stack']}, live_hlr:{type:'boolean'}}, required:['phone']} },
@@ -53,6 +53,9 @@ export async function POST(req: NextRequest) {
     }
 
     let result: any
+    // Actual charge for phone-gate tools: the TrustedForm add-on applies only when the
+    // cert check actually ran against the vendor (verified/invalid) — see gateChargeCredits.
+    let chargedCost: number | null = null
     try {
       switch (name) {
         case 'verifyone_pre_dial_gate': // additive alias — same handler as check_call_allowed
@@ -60,6 +63,7 @@ export async function POST(req: NextRequest) {
           const profile = resolveGateProfile(args)
           const mcpOwnerKey = acc ? ownerKeyFor(acc) : null
           const gate = await runPhoneGate({ phone: args.phone, channel: args.channel === 'sms' ? 'sms' : 'voice', consent: args.consent, profile, live_hlr: args.live_hlr === true, ownerKey: mcpOwnerKey })
+          chargedCost = gateChargeCredits(profile, gate.checks)
           // Agents ask this right before dialing, so an ALLOW counts as a call attempt unless count_attempt is false.
           if (args.count_attempt !== false) await applyAttemptReservation(gate, { ownerKey: mcpOwnerKey, phone: String(args.phone), source: 'mcp' })
           const { evidence } = await sealEvidence({ phone: args.phone, channel: args.channel === 'sms' ? 'sms' : 'voice', consent: args.consent ?? { declared: false, type: 'none' }, decision: gate.decision, reason: gate.reason, checks: gate.checks, callerKey: acc?.email || 'ip:' + clientIp(req) })
@@ -90,7 +94,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: { code: 500, message: String(e?.message || e) } }, { status: 500 })
     }
     if (acc && result?.reason !== 'gate_unavailable_fail_closed' && result?.reason !== 'fail_open_gate_unavailable') {
-      const m = await meter(acc, cost, `/api/mcp:${name}`);
+      const m = await meter(acc, chargedCost ?? cost, `/api/mcp:${name}`);
       if (m.race) console.warn('[billing] credit debit race after MCP tool result', { email: acc.email, cost, tool: name });
       if (name === 'get_account' && m.creditsLeft !== undefined) result.credits = m.creditsLeft;
     }
