@@ -84,4 +84,15 @@ await expectCase({ name: '08:00 boundary is allowed', npa: '212', debugNow: '202
 await expectCase({ name: '20:59 boundary is allowed', npa: '212', debugNow: '2026-01-16T01:59:00Z', decision: 'ALLOW', reason: 'PASS' });
 await expectCase({ name: '21:00 boundary is blocked', npa: '212', debugNow: '2026-01-16T02:00:00Z', decision: 'DENY', reason: 'quiet_hours' });
 
+// Canada (CRTC Telemarketing Rules): weekdays 09:00-21:30, weekends 10:00-18:00 local.
+// 2026-01-15 is a Thursday, 2026-01-17 a Saturday; Toronto is UTC-5 in January.
+await expectCase({ name: '416 Thursday 08:30 ET is before the CRTC weekday window', npa: '416', debugNow: '2026-01-15T13:30:00Z', decision: 'DENY', reason: 'state_quiet_hours' });
+await expectCase({ name: '416 Thursday 09:00 ET is allowed', npa: '416', debugNow: '2026-01-15T14:00:00Z', decision: 'ALLOW', reason: 'PASS' });
+await expectCase({ name: '416 Thursday 21:15 ET is allowed (CRTC window ends 21:30)', npa: '416', debugNow: '2026-01-16T02:15:00Z', decision: 'ALLOW', reason: 'PASS' });
+await expectCase({ name: '416 Thursday 21:30 ET is blocked', npa: '416', debugNow: '2026-01-16T02:30:00Z', decision: 'DENY', reason: 'state_quiet_hours' });
+await expectCase({ name: '416 Saturday 09:30 ET is before the CRTC weekend window', npa: '416', debugNow: '2026-01-17T14:30:00Z', decision: 'DENY', reason: 'state_quiet_hours' });
+await expectCase({ name: '416 Saturday 12:00 ET is allowed', npa: '416', debugNow: '2026-01-17T17:00:00Z', decision: 'ALLOW', reason: 'PASS' });
+await expectCase({ name: '416 Saturday 18:00 ET is blocked (weekend window ends 18:00)', npa: '416', debugNow: '2026-01-17T23:00:00Z', decision: 'DENY', reason: 'state_quiet_hours' });
+await expectCase({ name: '604 Saturday 17:30 PT is allowed (Vancouver local time)', npa: '604', debugNow: '2026-01-18T01:30:00Z', decision: 'ALLOW', reason: 'PASS' });
+
 process.exit(failures === 0 ? 0 : 1);

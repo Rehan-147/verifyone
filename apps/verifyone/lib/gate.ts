@@ -25,12 +25,13 @@ import { reservePaidLookup } from './paid-lookups';
 import type { Account } from './auth';
 import { NPA } from './data/npa';
 import { STATE_CALLING_RULES } from './data/state-calling-rules';
+import { CANADA_PROVINCES, CANADA_CALLING_RULE } from './data/canada';
 import { isSuppressed } from './suppression';
 import { ownerKeyFor } from './platform-credentials';
 import { APPROVABLE_REVIEW_REASONS, DISPUTEABLE_DENY_REASONS } from './reviews';
 import { evaluateFrequency, type FrequencyCheck } from './frequency';
 import { dbEnabled } from './db';
-import { checkOwnerDnc, ownerHasAnyDncList } from './dnc';
+import { checkOwnerDnc, ownerHasAnyDncList, dncRegistryForAreaCode, dncUploadSource } from './dnc';
 
 // The set of reasons that a waiver may legitimately skip (defence in depth).
 // If a waive.reason is not in this set it is silently ignored.
@@ -42,7 +43,16 @@ export type GateChecks = {
   line_type: 'mobile' | 'landline' | 'voip' | 'unknown';
   disconnected: boolean;
   litigator: { status: 'checked' | 'not_checked'; hit: boolean; list?: string };
-  dnc: { status?: 'checked' | 'not_checked'; listed: boolean; source: string; area_code?: string };
+  dnc: {
+    status?: 'checked' | 'not_checked';
+    listed: boolean;
+    source: string;
+    area_code?: string;
+    /** Which national registry covers this area code: US FTC or Canada's CRTC National DNCL. */
+    registry?: 'ftc' | 'crtc_dncl';
+    /** Where to download the list for this area code, when it is missing or stale. */
+    upload_from?: string;
+  };
   reassigned: {
     reassigned: boolean;
     date?: string;
@@ -202,9 +212,8 @@ function callingHoursFor(n: string, now?: Date) {
     };
   }
 
-  const rule = STATE_CALLING_RULES[npa.state];
-  const start = rule?.start ?? '08:00';
-  const end = rule?.end ?? '21:00'; // 47 CFR 64.1200(c)(1)
+  const canada = CANADA_PROVINCES.has(npa.state);
+  const rule = canada ? undefined : STATE_CALLING_RULES[npa.state];
   const timezones = npa.zones;
   const t = now || new Date();
   const local_times = timezones.map((timezone) => new Intl.DateTimeFormat('en-US', {
@@ -213,7 +222,15 @@ function callingHoursFor(n: string, now?: Date) {
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(t));
-  const allowed = local_times.every((local) => local >= start && local < end);
+  // Canada: CRTC window depends on the recipient's local day (weekday vs weekend).
+  // US: federal 8:00-21:00 (47 CFR 64.1200(c)(1)) or a stricter state window.
+  const windows = timezones.map((timezone) => {
+    if (!canada) return { start: rule?.start ?? '08:00', end: rule?.end ?? '21:00' };
+    const day = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(t);
+    return day === 'Sat' || day === 'Sun' ? CANADA_CALLING_RULE.weekend : CANADA_CALLING_RULE.weekday;
+  });
+  const allowed = local_times.every((local, i) => local >= windows[i].start && local < windows[i].end);
+  const { start, end } = windows[0];
   return {
     applicable: true as const,
     timezone: timezones[0],
@@ -221,7 +238,7 @@ function callingHoursFor(n: string, now?: Date) {
     timezones,
     local_times,
     window: `${start}-${end}`,
-    window_source: rule ? `state:${npa.state}` as const : 'federal' as const,
+    window_source: canada || rule ? `state:${npa.state}` as const : 'federal' as const,
     allowed,
     state: npa.state,
   };
@@ -367,14 +384,15 @@ export async function runPhoneGate(input: GateInput): Promise<GateResult & { che
   let dncStale = false;
   if (perOwnerDncActive && validNumber && isNanp) {
     const ownerDnc = await checkOwnerDnc(input.ownerKey!, n.slice(2));
+    const registry = dncRegistryForAreaCode(ownerDnc.areaCode);
     if (ownerDnc.status === 'area_code_not_loaded') {
       dncMissingAreaCode = true;
-      dnc = { status: 'not_checked', listed: false, source: 'dnc_area_code_not_loaded', area_code: ownerDnc.areaCode };
+      dnc = { status: 'not_checked', listed: false, source: 'dnc_area_code_not_loaded', area_code: ownerDnc.areaCode, registry, upload_from: dncUploadSource(registry) };
     } else if (ownerDnc.status === 'stale') {
       dncStale = true;
-      dnc = { status: 'not_checked', listed: false, source: 'dnc_data_stale', area_code: ownerDnc.areaCode };
+      dnc = { status: 'not_checked', listed: false, source: 'dnc_data_stale', area_code: ownerDnc.areaCode, registry, upload_from: dncUploadSource(registry) };
     } else {
-      dnc = { status: 'checked', listed: ownerDnc.listed, source: 'owner_ftc_dnc', area_code: ownerDnc.areaCode };
+      dnc = { status: 'checked', listed: ownerDnc.listed, source: registry === 'crtc_dncl' ? 'owner_crtc_dncl' : 'owner_ftc_dnc', area_code: ownerDnc.areaCode, registry };
     }
   } else if (!input.ownerKey) {
     dnc = { status: 'not_checked', listed: false, source: 'not_checked_no_owner' };

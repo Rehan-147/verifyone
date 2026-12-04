@@ -96,6 +96,7 @@ try {
     // Billing tests: Dodo checkout goes to the mock server; webhooks are signed with this test secret.
     DODO_API_BASE: 'http://localhost:3999', DODO_PAYMENTS_API_KEY: 'test_dodo_key_0000',
     DODO_PAYMENTS_WEBHOOK_KEY: 'whsec_' + randomBytes(24).toString('base64'),
+    CRON_SECRET: 'test_cron_' + randomBytes(12).toString('hex'),
     DODO_PRODUCT_LITE: 'prod_test_lite', DODO_PRODUCT_STARTER: 'prod_test_starter',
     DODO_PRODUCT_GROWTH: 'prod_test_growth', DODO_PRODUCT_PRO: 'prod_test_pro',
     // Paid-lookup tests: the RNDB generic provider points at the mock. TrustedForm is

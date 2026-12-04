@@ -62,7 +62,7 @@ export default function DncManager({
       return;
     }
     if (!file) {
-      setError('Select an FTC DNC file (.txt or .csv).');
+      setError('Select a DNC file (.txt or .csv).');
       return;
     }
     setBusy(true);
@@ -166,10 +166,12 @@ export default function DncManager({
     <div className="space-y-8">
       <div className="dp-card p-6 space-y-4">
         <div>
-          <h2 className="text-base font-bold text-ink font-display">Upload FTC file</h2>
+          <h2 className="text-base font-bold text-ink font-display">Upload a DNC area-code file</h2>
           <p className="text-xs text-ink-secondary mt-1">
-            Download your area codes from <code className="font-mono">telemarketing.donotcall.gov</code> with your own
-            subscription (SAN), then upload them here. Lists must be refreshed at least every 31 days.
+            US area codes: download from <code className="font-mono">telemarketing.donotcall.gov</code> with your own
+            subscription (SAN). Canadian area codes: download from your CRTC National DNCL subscription
+            (<code className="font-mono">lnnte-dncl.gc.ca</code>). One area code per file; lists must be refreshed at
+            least every 31 days.
           </p>
         </div>
 
@@ -256,7 +258,7 @@ export default function DncManager({
         </div>
         {lists.length === 0 ? (
           <div className="p-6 text-sm text-ink-secondary">
-            No FTC DNC lists uploaded yet. Outbound gate calls will return <code className="font-mono text-xs">DNC_AREA_CODE_NOT_LOADED</code> until you upload the area codes you call.
+            No DNC lists uploaded yet. Outbound gate calls will return <code className="font-mono text-xs">DNC_AREA_CODE_NOT_LOADED</code> until you upload the area codes you call.
           </div>
         ) : (
           <div className="overflow-x-auto">
