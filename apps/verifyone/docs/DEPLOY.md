@@ -107,7 +107,7 @@ Plan prices are defined once in `lib/plans.ts` — keep the Dodo products in syn
 
 | Key | Read at | Required for | Without it |
 |---|---|---|---|
-| `CRON_SECRET` | `app/api/cron/digest/route.ts`, `app/api/cron/sync-registries/route.ts` | `x-cron-secret` header auth on both cron routes | the routes refuse to run |
+| `CRON_SECRET` | `lib/cron-auth.ts` (all `app/api/cron/*` routes) | Vercel Cron sends `GET` with `Authorization: Bearer $CRON_SECRET`; other schedulers can `POST` with `x-cron-secret` | the cron routes refuse to run (401) |
 | `DIGEST_WEBHOOK_URL` | `app/api/cron/digest/route.ts` | where the weekly ROI digest is delivered | digest is computed but not delivered |
 
 Crons live in `vercel.json`: `digest` weekly (`0 13 * * 1`), `sync-registries` weekly (`0 6 * * 0`).

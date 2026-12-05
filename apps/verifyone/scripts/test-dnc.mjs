@@ -294,7 +294,7 @@ check('uploaded 416 DNCL list is checked (source owner_crtc_dncl)',
   JSON.stringify(gCanadaListed.checks?.dnc));
 const listsWithCa = await readJson(await fetch(`${base}/api/v1/dnc/lists`, { headers: { Authorization: `Bearer ${keyA}` } }));
 check('list API reports registry per area code',
-  (listsWithCa.lists ?? []).some((l) => l.area_code === '416' && l.registry === 'crtc_dncl') && (listsWithCa.lists ?? []).some((l) => l.area_code === '415' && l.registry === 'ftc'),
+  (listsWithCa.lists ?? []).some((l) => l.area_code === '416' && l.registry === 'crtc_dncl') && (listsWithCa.lists ?? []).some((l) => l.area_code === '628' && l.registry === 'ftc'),
   JSON.stringify((listsWithCa.lists ?? []).map((l) => [l.area_code, l.registry])));
 
 // ── 15. Storage cleanup: abandoned uploads fail, dead lists lose their number rows ──
@@ -313,7 +313,7 @@ const oldList = await upload(authC, '718', ['7185550001', '7185550002']);
 const newList = await upload(authC, '718', ['7185550003']);
 const abandonedList = await upload(authC, '646', ['6465550001'], false);
 const freshLoading = await upload(authA, '917', ['9175550001'], false);
-check('setup: replaced list still holds its numbers', (await testHookC({ action: 'count_numbers', list_id: oldList })).count === 2);
+check('commit already removes the replaced list numbers', (await testHookC({ action: 'count_numbers', list_id: oldList })).count === 0);
 await testHookC({ action: 'age_loading', hours: 25 });
 
 check('CRON_SECRET is set for the test server', !!cronSecret);
@@ -325,7 +325,6 @@ const cleanup = await fetch(`${base}/api/cron/dnc-cleanup`, { headers: { Authori
 const cleanupBody = await readJson(cleanup);
 check('cleanup cron (Vercel GET + Bearer) → 200', cleanup.status === 200 && cleanupBody.ok === true, `status=${cleanup.status} body=${JSON.stringify(cleanupBody)}`);
 check('cleanup marked the abandoned upload failed', cleanupBody.abandoned_marked_failed >= 1, JSON.stringify(cleanupBody));
-check('replaced list number rows deleted', (await testHookC({ action: 'count_numbers', list_id: oldList })).count === 0);
 check('abandoned list number rows deleted', (await testHookC({ action: 'count_numbers', list_id: abandonedList })).count === 0);
 check('active list number rows kept', (await testHookC({ action: 'count_numbers', list_id: newList })).count === 1);
 check('a loading upload under 24 h old is untouched', (await testHook({ action: 'count_numbers', list_id: freshLoading })).count === 1);

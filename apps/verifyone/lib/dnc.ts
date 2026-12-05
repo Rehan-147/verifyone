@@ -306,11 +306,13 @@ export async function backdateDncListForTest(ownerKey: string, areaCodeRaw: stri
 }
 
 // ── Storage cleanup ─────────────────────────────────────────────────────────
-// Upload sessions that never commit stay 'loading' forever, and every monthly refresh
-// leaves the previous list 'replaced' with all of its numbers. Neither is ever read by
-// the gate again, so: abandoned 'loading' lists (older than DNC_LOADING_ABANDON_HOURS)
-// become 'failed', and number rows of 'failed'/'replaced' lists are deleted. The list
-// rows themselves stay (area code, dates, counts) as an audit record.
+// Upload sessions that never commit stay 'loading' forever with their numbers, and a
+// failed upload keeps its numbers. Commit deletes a replaced list's numbers right away,
+// but that delete runs after the swap and can be cut off (timeout, crash) on a large
+// list. None of these rows is read by the gate again, so: abandoned 'loading' lists
+// (older than DNC_LOADING_ABANDON_HOURS) become 'failed', and any number rows left on
+// 'failed'/'replaced' lists are deleted. The list rows themselves stay (area code,
+// dates, counts) as an audit record.
 export const DNC_LOADING_ABANDON_HOURS = 24;
 const PURGE_BATCH = 50_000;
 
