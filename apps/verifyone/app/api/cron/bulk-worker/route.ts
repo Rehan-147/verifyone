@@ -6,10 +6,10 @@ import { processBulkChunk } from '@/lib/bulk-worker';
 import { expireStale } from '@/lib/reviews';
 import { purgeOldAttempts } from '@/lib/frequency';
 import { purgeOldScans } from '@/lib/scan';
+import { cronAuthorized } from '@/lib/cron-auth';
 
 export async function POST(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get('x-cron-secret') !== secret) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!cronAuthorized(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   try {
     const purged = await purgeExpiredBulkJobs();
     const expiredReviews = await expireStale().catch(() => 0);
@@ -28,3 +28,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: error instanceof Error && error.message === 'persistence_unavailable' ? 'persistence_unavailable' : 'bulk_worker_unavailable' }, { status: 503 });
   }
 }
+
+// Vercel Cron sends GET; other schedulers POST. Same handler, same auth.
+export const GET = POST;

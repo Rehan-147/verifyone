@@ -1,15 +1,15 @@
 export const dynamic = 'force-dynamic';
 
-// CRON: weekly ROI digest. Vercel Cron / GitHub Actions / cron-job.org hits this
-// with header `x-cron-secret: $CRON_SECRET`; it computes the week's gate stats and
+// CRON: weekly ROI digest. Vercel Cron (GET + Authorization: Bearer $CRON_SECRET) or any
+// other scheduler (POST + x-cron-secret: $CRON_SECRET) hits this; it computes the week's gate stats and
 // POSTs a human-readable digest to DIGEST_WEBHOOK_URL (Slack/Discord/Make-compatible).
 // Env: CRON_SECRET, DIGEST_WEBHOOK_URL (optional — stats are returned either way).
 import { NextRequest, NextResponse } from 'next/server';
 import { summarizeGate } from '../../../../lib/audit-store';
+import { cronAuthorized } from '../../../../lib/cron-auth';
 
 export async function POST(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get('x-cron-secret') !== secret) {
+  if (!cronAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
@@ -44,3 +44,6 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ sent, digest: text, stats });
 }
+
+// Vercel Cron sends GET; other schedulers POST. Same handler, same auth.
+export const GET = POST;

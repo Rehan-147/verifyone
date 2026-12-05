@@ -4,10 +4,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { persistRegistryMeta } from '../../../../lib/compliance-cache';
 import { evaluateShieldReadiness } from '../../../../lib/compliance-policy';
 import { ingestAllRegistries } from '../../../../lib/registry-ingest';
+import { cronAuthorized } from '../../../../lib/cron-auth';
 
 export async function POST(req: NextRequest) {
-  const secret = req.headers.get('x-cron-secret');
-  if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
+  if (!cronAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   const ingest = await ingestAllRegistries();
@@ -22,3 +22,6 @@ export async function POST(req: NextRequest) {
     note: 'Place FTC DNC at .data/dnc-us.txt and litigator export at .data/litigators.txt',
   });
 }
+
+// Vercel Cron sends GET; other schedulers POST. Same handler, same auth.
+export const GET = POST;

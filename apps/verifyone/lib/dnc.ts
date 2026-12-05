@@ -3,6 +3,22 @@
 // FTC Subscription Account Number (SAN). Lists must be refreshed every 31 days.
 import { prisma, dbEnabled } from './db';
 import { parsePhoneToken } from './compliance-cache';
+import { NPA } from './data/npa';
+import { CANADA_PROVINCES } from './data/canada';
+
+export type DncRegistry = 'ftc' | 'crtc_dncl';
+
+/** Canadian area codes are covered by the CRTC National DNCL; all others by the US FTC registry. */
+export function dncRegistryForAreaCode(areaCode: string): DncRegistry {
+  const entry = NPA[areaCode];
+  return entry && CANADA_PROVINCES.has(entry.state) ? 'crtc_dncl' : 'ftc';
+}
+
+export function dncUploadSource(registry: DncRegistry): string {
+  return registry === 'crtc_dncl'
+    ? 'Your CRTC National DNCL subscription (lnnte-dncl.gc.ca)'
+    : 'Your FTC subscription (telemarketing.donotcall.gov)';
+}
 
 export const DNC_STALE_DAYS = 31;
 export const DNC_WARN_DAYS = 25;
@@ -57,6 +73,7 @@ export function serializeDncList(row: {
   return {
     id: row.id,
     area_code: row.areaCode,
+    registry: dncRegistryForAreaCode(row.areaCode),
     status: row.status,
     file_date: row.fileDate.toISOString(),
     expected_count: row.expectedCount,
@@ -286,4 +303,72 @@ export async function backdateDncListForTest(ownerKey: string, areaCodeRaw: stri
     data: { fileDate: newDate },
   });
   return res.count;
+}
+
+// ── Storage cleanup ─────────────────────────────────────────────────────────
+// Upload sessions that never commit stay 'loading' forever with their numbers, and a
+// failed upload keeps its numbers. Commit deletes a replaced list's numbers right away,
+// but that delete runs after the swap and can be cut off (timeout, crash) on a large
+// list. None of these rows is read by the gate again, so: abandoned 'loading' lists
+// (older than DNC_LOADING_ABANDON_HOURS) become 'failed', and any number rows left on
+// 'failed'/'replaced' lists are deleted. The list rows themselves stay (area code,
+// dates, counts) as an audit record.
+export const DNC_LOADING_ABANDON_HOURS = 24;
+const PURGE_BATCH = 50_000;
+
+export async function cleanupDncStorage(opts: { budgetMs?: number } = {}) {
+  if (!dbEnabled()) throw new DncError('persistence_unavailable', 503);
+  const started = Date.now();
+  const budgetMs = opts.budgetMs ?? 20_000;
+  const cutoff = new Date(Date.now() - DNC_LOADING_ABANDON_HOURS * 3_600_000);
+  // WHERE status = 'loading' is re-checked under the row lock, so a commit that wins the
+  // race keeps its list active and a commit that loses gets list_not_loading (409).
+  const abandoned = await prisma.dncList.updateMany({
+    where: { status: 'loading', createdAt: { lt: cutoff } },
+    data: { status: 'failed' },
+  });
+
+  const dead = await prisma.dncList.findMany({
+    where: { status: { in: ['failed', 'replaced'] }, numbers: { some: {} } },
+    select: { id: true },
+    take: 500,
+  });
+  let numbersDeleted = 0;
+  let listsPurged = 0;
+  let complete = true;
+  outer: for (const list of dead) {
+    for (;;) {
+      if (Date.now() - started > budgetMs) { complete = false; break outer; }
+      const n = await prisma.$executeRaw`
+        DELETE FROM "DncNumber" WHERE ctid IN (
+          SELECT ctid FROM "DncNumber" WHERE "listId" = ${list.id} LIMIT ${PURGE_BATCH}
+        )`;
+      numbersDeleted += n;
+      if (n < PURGE_BATCH) break;
+    }
+    listsPurged += 1;
+  }
+  if (dead.length === 500) complete = false;
+  return {
+    abandoned_marked_failed: abandoned.count,
+    lists_purged: listsPurged,
+    numbers_deleted: numbersDeleted,
+    complete,
+  };
+}
+
+/** Test hook: age this owner's 'loading' lists so the abandon cutoff applies. */
+export async function ageLoadingDncListsForTest(ownerKey: string, hours: number): Promise<number> {
+  if (!dbEnabled()) return 0;
+  const res = await prisma.dncList.updateMany({
+    where: { ownerKey, status: 'loading' },
+    data: { createdAt: new Date(Date.now() - hours * 3_600_000) },
+  });
+  return res.count;
+}
+
+/** Test hook: how many number rows a list still holds. */
+export async function countDncNumbersForTest(listId: string): Promise<number> {
+  if (!dbEnabled()) return 0;
+  return prisma.dncNumber.count({ where: { listId } });
 }

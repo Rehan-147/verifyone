@@ -272,6 +272,72 @@ const listsAfterRace = await readJson(await fetch(`${base}/api/v1/dnc/lists`, { 
 const active510 = (listsAfterRace.lists ?? []).filter((l) => l.area_code === '510');
 check('concurrent commits of 510 → exactly one active list', raceCommits.every((r) => r.status === 200) && active510.length === 1, `statuses=${raceCommits.map((r) => r.status)} active=${active510.length}`);
 
+// ── 14. Canadian area code: the guidance points at the CRTC DNCL, not the FTC ──
+const gCanada = await readJson(await fetch(`${base}/api/v1/gate/phone`, {
+  method: 'POST', headers: authA,
+  body: JSON.stringify({ phone: '+14165550123', consent: { declared: true, type: 'express_written' }, debug_now: daytime }),
+}));
+check('unloaded Canadian 416 → DENY DNC_AREA_CODE_NOT_LOADED with registry crtc_dncl',
+  gCanada.decision === 'DENY' && gCanada.reason === 'DNC_AREA_CODE_NOT_LOADED' && gCanada.checks?.dnc?.registry === 'crtc_dncl'
+    && /lnnte-dncl\.gc\.ca/.test(gCanada.checks?.dnc?.upload_from || ''),
+  `decision=${gCanada.decision} reason=${gCanada.reason} dnc=${JSON.stringify(gCanada.checks?.dnc)}`);
+check('unloaded US 212 points at the FTC', gMissingAc.checks?.dnc?.registry === 'ftc' && /donotcall\.gov/.test(gMissingAc.checks?.dnc?.upload_from || ''),
+  JSON.stringify(gMissingAc.checks?.dnc));
+const ca = await readJson(await fetch(`${base}/api/v1/dnc/lists/start`, { method: 'POST', headers: authA, body: JSON.stringify({ area_code: '416' }) }));
+await fetch(`${base}/api/v1/dnc/lists/${ca.list_id}/chunk`, { method: 'POST', headers: authA, body: JSON.stringify({ numbers: ['4165550123'] }) });
+await fetch(`${base}/api/v1/dnc/lists/${ca.list_id}/commit`, { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } });
+const gCanadaListed = await readJson(await fetch(`${base}/api/v1/gate/phone`, {
+  method: 'POST', headers: authA, body: JSON.stringify({ phone: '+14165550123', debug_now: daytime }),
+}));
+check('uploaded 416 DNCL list is checked (source owner_crtc_dncl)',
+  gCanadaListed.checks?.dnc?.status === 'checked' && gCanadaListed.checks?.dnc?.listed === true && gCanadaListed.checks?.dnc?.source === 'owner_crtc_dncl',
+  JSON.stringify(gCanadaListed.checks?.dnc));
+const listsWithCa = await readJson(await fetch(`${base}/api/v1/dnc/lists`, { headers: { Authorization: `Bearer ${keyA}` } }));
+check('list API reports registry per area code',
+  (listsWithCa.lists ?? []).some((l) => l.area_code === '416' && l.registry === 'crtc_dncl') && (listsWithCa.lists ?? []).some((l) => l.area_code === '628' && l.registry === 'ftc'),
+  JSON.stringify((listsWithCa.lists ?? []).map((l) => [l.area_code, l.registry])));
+
+// ── 15. Storage cleanup: abandoned uploads fail, dead lists lose their number rows ──
+const cronSecret = process.env.CRON_SECRET;
+const testHook = (body) => fetch(`${base}/api/test/dnc`, { method: 'POST', headers: authA, body: JSON.stringify(body) }).then(readJson);
+const orgC = await createOrg('DNC Org C');
+const authC = { Authorization: `Bearer ${orgC.api_key}`, 'Content-Type': 'application/json' };
+const testHookC = (body) => fetch(`${base}/api/test/dnc`, { method: 'POST', headers: authC, body: JSON.stringify(body) }).then(readJson);
+async function upload(auth, areaCode, numbers, commit = true) {
+  const st = await readJson(await fetch(`${base}/api/v1/dnc/lists/start`, { method: 'POST', headers: auth, body: JSON.stringify({ area_code: areaCode }) }));
+  await fetch(`${base}/api/v1/dnc/lists/${st.list_id}/chunk`, { method: 'POST', headers: auth, body: JSON.stringify({ numbers }) });
+  if (commit) await fetch(`${base}/api/v1/dnc/lists/${st.list_id}/commit`, { method: 'POST', headers: { Authorization: auth.Authorization } });
+  return st.list_id;
+}
+const oldList = await upload(authC, '718', ['7185550001', '7185550002']);
+const newList = await upload(authC, '718', ['7185550003']);
+const abandonedList = await upload(authC, '646', ['6465550001'], false);
+const freshLoading = await upload(authA, '917', ['9175550001'], false);
+check('commit already removes the replaced list numbers', (await testHookC({ action: 'count_numbers', list_id: oldList })).count === 0);
+await testHookC({ action: 'age_loading', hours: 25 });
+
+check('CRON_SECRET is set for the test server', !!cronSecret);
+const noAuth = await fetch(`${base}/api/cron/dnc-cleanup`);
+check('cleanup cron without the secret → 401', noAuth.status === 401, `status=${noAuth.status}`);
+const wrongAuth = await fetch(`${base}/api/cron/dnc-cleanup`, { headers: { Authorization: 'Bearer wrong' } });
+check('cleanup cron with a wrong secret → 401', wrongAuth.status === 401, `status=${wrongAuth.status}`);
+const cleanup = await fetch(`${base}/api/cron/dnc-cleanup`, { headers: { Authorization: `Bearer ${cronSecret}` } });
+const cleanupBody = await readJson(cleanup);
+check('cleanup cron (Vercel GET + Bearer) → 200', cleanup.status === 200 && cleanupBody.ok === true, `status=${cleanup.status} body=${JSON.stringify(cleanupBody)}`);
+check('cleanup marked the abandoned upload failed', cleanupBody.abandoned_marked_failed >= 1, JSON.stringify(cleanupBody));
+check('abandoned list number rows deleted', (await testHookC({ action: 'count_numbers', list_id: abandonedList })).count === 0);
+check('active list number rows kept', (await testHookC({ action: 'count_numbers', list_id: newList })).count === 1);
+check('a loading upload under 24 h old is untouched', (await testHook({ action: 'count_numbers', list_id: freshLoading })).count === 1);
+const lateCommit = await fetch(`${base}/api/v1/dnc/lists/${abandonedList}/commit`, { method: 'POST', headers: { Authorization: authC.Authorization } });
+check('committing an abandoned upload after cleanup → 409', lateCommit.status === 409, `status=${lateCommit.status}`);
+const gAfterCleanup = await readJson(await fetch(`${base}/api/v1/gate/phone`, {
+  method: 'POST', headers: authC, body: JSON.stringify({ phone: '+17185550003', debug_now: daytime }),
+}));
+check('gate still uses the active 718 list after cleanup', gAfterCleanup.checks?.dnc?.status === 'checked' && gAfterCleanup.checks?.dnc?.listed === true,
+  JSON.stringify(gAfterCleanup.checks?.dnc));
+const commitFresh = await fetch(`${base}/api/v1/dnc/lists/${freshLoading}/commit`, { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } });
+check('the fresh loading upload can still commit', commitFresh.status === 200, `status=${commitFresh.status}`);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} DNC checks passed`);
 process.exitCode = failed.length ? 1 : 0;

@@ -53,8 +53,8 @@ export function notOverridableMessage(reason: string): string {
   if (reason === 'quiet_hours' || reason === 'state_quiet_hours') return 'Quiet-hours blocks lift automatically — wait until permitted calling hours.';
   if (reason === 'invalid_number') return 'The number is structurally invalid and cannot be overridden.';
   if (reason === 'do_not_call_no_consent') return 'A federal/national DNC violation requires valid consent on file, not a manual override.';
-  if (reason === 'dnc_area_code_not_loaded') return 'Upload this area code from your FTC subscription (telemarketing.donotcall.gov) before calling.';
-  if (reason === 'dnc_data_stale') return 'Your FTC DNC list for this area code is older than 31 days. Upload a fresh FTC file.';
+  if (reason === 'dnc_area_code_not_loaded') return 'Upload this area code before calling: from your FTC subscription (telemarketing.donotcall.gov) for US area codes, or your CRTC National DNCL subscription (lnnte-dncl.gc.ca) for Canadian area codes.';
+  if (reason === 'dnc_data_stale') return 'Your DNC list for this area code is older than 31 days. Upload a fresh FTC (US) or CRTC DNCL (Canada) file.';
   if (reason === 'ai_voice_consent_required') return 'FCC AI-voice consent is required; fix the consent record instead.';
   if (reason === 'blocked_by_customer') return 'The number is on the customer block list; remove it from that list.';
   if (reason.includes('unavailable') || reason.includes('gate_unavailable')) return 'Registry/gate unavailability is not overridable; it resolves automatically.';
