@@ -97,6 +97,7 @@ try {
     DODO_API_BASE: 'http://localhost:3999', DODO_PAYMENTS_API_KEY: 'test_dodo_key_0000',
     DODO_PAYMENTS_WEBHOOK_KEY: 'whsec_' + randomBytes(24).toString('base64'),
     CRON_SECRET: 'test_cron_' + randomBytes(12).toString('hex'),
+    GHL_API_BASE: 'http://localhost:3999/ghl',
     DODO_PRODUCT_LITE: 'prod_test_lite', DODO_PRODUCT_STARTER: 'prod_test_starter',
     DODO_PRODUCT_GROWTH: 'prod_test_growth', DODO_PRODUCT_PRO: 'prod_test_pro',
     // Paid-lookup tests: the RNDB generic provider points at the mock. TrustedForm is
@@ -141,7 +142,7 @@ try {
   }
   console.log(`Sanity check PASS: audit.persistence=${persistence} (mode=${dbMode ? 'postgres' : 'file'})`);
 
-  for (const suite of ['test-quota', 'test-credits', 'test-dial', 'test-calling-hours', 'test-bulk', 'test-org-keys', 'test-suppression', 'test-reviews', 'test-frequency', 'test-dnc', 'test-scan', 'test-billing', 'test-gate-deadline', 'test-cron-auth', 'chain-concurrency']) {
+  for (const suite of ['test-quota', 'test-credits', 'test-dial', 'test-calling-hours', 'test-bulk', 'test-org-keys', 'test-suppression', 'test-reviews', 'test-frequency', 'test-dnc', 'test-scan', 'test-billing', 'test-gate-deadline', 'test-cron-auth', 'test-ghl', 'chain-concurrency']) {
     const started = Date.now();
     const child = start([path.join(app, 'scripts', suite + '.mjs')], env, sandbox);
     const code = await new Promise(resolve => { child.once('exit', code => resolve(code ?? 1)); child.once('error', () => resolve(1)); });

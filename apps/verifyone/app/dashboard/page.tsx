@@ -135,6 +135,12 @@ export default async function DashboardPage() {
               Upload your organization&apos;s FTC area-code DNC files (SAN) and track 31-day freshness.
             </p>
           </Link>
+          <Link href="/dashboard/integrations/ghl" className="dp-card p-6 hover:border-accent/40 transition-colors">
+            <h2 className="font-bold text-base text-ink font-display mb-1">GoHighLevel →</h2>
+            <p className="text-xs text-ink-secondary leading-relaxed">
+              Connect client sub-accounts. VerifyOne checks each contact and tags it allow, review or deny before the AI call.
+            </p>
+          </Link>
           <Link href="/dashboard/suppression" className="dp-card p-6 hover:border-accent/40 transition-colors">
             <h2 className="font-bold text-base text-ink font-display mb-1">Internal DNC →</h2>
             <p className="text-xs text-ink-secondary leading-relaxed">
