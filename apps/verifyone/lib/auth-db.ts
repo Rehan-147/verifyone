@@ -141,3 +141,13 @@ export async function dbMeter(acc: DbAccount, cost: number, reason = 'metered') 
 export function dbReady() {
   return dbEnabled();
 }
+
+/** The metering account for an organization, for server-side callers without an API key (e.g. GHL webhooks). */
+export async function dbOrgAccount(orgId: string, keyHash: string): Promise<DbAccount | null> {
+  const org = await prisma.organization.findUnique({
+    where: { id: orgId },
+    select: { id: true, billingEmail: true, plan: true, credits: true, createdAt: true, disabledAt: true },
+  });
+  if (!org || org.disabledAt) return null;
+  return mapOrg(org, keyHash);
+}

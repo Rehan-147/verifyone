@@ -14,7 +14,7 @@ const PLATFORMS: { name: string; note: string; native?: boolean }[] = [
   { name: 'n8n', note: 'Works through HTTP Request node / webhook' },
   { name: 'Make', note: 'Works through API / webhook / custom function' },
   { name: 'Zapier', note: 'Works through API / webhook / custom function' },
-  { name: 'GoHighLevel', note: 'Custom webhook action template ready (docs/integrations/gohighlevel.md) — marketplace app pending' },
+  { name: 'GoHighLevel', note: 'Workflow webhook in, allow/review/deny tag back on the contact (live-account check pending)' },
   { name: 'MCP', note: 'Agent-native tool endpoint (app/api/mcp) — implemented; Smithery submission pack ready in smithery.yaml' },
   { name: 'HubSpot', note: 'Webhook adapter in code — beta; not verified against a live HubSpot account' },
 ];

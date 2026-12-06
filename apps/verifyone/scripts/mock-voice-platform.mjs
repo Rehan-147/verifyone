@@ -3,6 +3,7 @@ import http from 'node:http';
 let sequence = 0;
 const calls = [];
 const checkouts = [];
+const ghlCalls = [];
 const rndCalls = [];
 const trustedFormCalls = [];
 const server = http.createServer(async (req, res) => {
@@ -48,6 +49,24 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/__tf_calls') {
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ calls: trustedFormCalls.length, trustedFormCalls }));
+  }
+  // Mock GoHighLevel API v2 (GHL_API_BASE points here in tests, e.g. http://localhost:3999/ghl).
+  // Contact ids starting with "fail" answer 500 so tests can exercise a failed write-back.
+  const ghl = req.url.match(/^\/ghl\/contacts\/([^/?]+)\/(tags|notes)$/);
+  if (ghl && (req.method === 'POST' || req.method === 'DELETE')) {
+    const contactId = decodeURIComponent(ghl[1]);
+    ghlCalls.push({
+      method: req.method, contactId, kind: ghl[2],
+      version: req.headers.version || null,
+      authorization_last4: (req.headers.authorization || '').slice(-4),
+      body: (() => { try { return JSON.parse(raw); } catch { return null; } })(),
+    });
+    res.writeHead(contactId.startsWith('fail') ? 500 : 200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify(contactId.startsWith('fail') ? { error: 'mock_ghl_error' } : { ok: true }));
+  }
+  if (req.method === 'GET' && req.url === '/__ghl') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ calls: ghlCalls }));
   }
   // Mock Dodo Payments checkout (DODO_API_BASE points here in tests).
   if (req.method === 'GET' && req.url === '/__checkouts') {

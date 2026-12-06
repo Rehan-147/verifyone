@@ -359,3 +359,23 @@ model PaidLookupUsage {
   @@unique([ownerKey, month, kind])
   @@index([ownerKey, month])
 }
+
+/// A GoHighLevel sub-account (location) connected to an organization. GHL workflows POST
+/// contacts to /api/integrations/ghl/webhook/{id}?secret=...; VerifyOne gates the call and
+/// writes the decision back to the contact as a tag + note through the GHL API.
+model GhlConnection {
+  id                String    @id @default(cuid())
+  ownerKey          String
+  /// GHL location (sub-account) id.
+  locationId        String
+  name              String
+  /// GHL Private Integration token, AES-256-GCM encrypted (VERIFYONE_CREDENTIALS_KEY).
+  encryptedToken    String
+  tokenLast4        String
+  /// sha256 of the webhook secret; the secret itself is shown once at creation.
+  webhookSecretHash String
+  lastEventAt       DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@unique([ownerKey, locationId])
+}
